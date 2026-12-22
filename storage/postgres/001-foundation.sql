@@ -7,7 +7,8 @@ CREATE TABLE relay.source_policy (
  tenant text NOT NULL CHECK (length(tenant) BETWEEN 1 AND 128),
  source text NOT NULL CHECK (octet_length(source) BETWEEN 1 AND 512),
  ttl_seconds integer NOT NULL CHECK (ttl_seconds BETWEEN 60 AND 86400),
- max_events integer NOT NULL CHECK (max_events BETWEEN 1 AND 1000),
+ max_events integer NOT NULL CHECK (max_events BETWEEN 1 AND 100000),
+ retained integer NOT NULL DEFAULT 0 CHECK (retained>=0), -- maintained by publish and a trigger
  PRIMARY KEY(tenant,source)
 );
 CREATE TABLE relay.publisher_grant (
@@ -191,8 +192,23 @@ CREATE TABLE relay.delivery (
  CHECK ((state='leased' AND worker IS NOT NULL AND lease_until IS NOT NULL)
      OR (state<>'leased' AND worker IS NULL AND lease_until IS NULL))
 );
-CREATE INDEX ON relay.delivery(available_at,id) WHERE state IN ('pending','retry','leased');
-CREATE INDEX ON relay.delivery(subscription_id,state);
+-- Unfinished deliveries only, in the order claim takes them.
+CREATE INDEX delivery_due ON relay.delivery(subscription_id,revision,available_at,id) WHERE state IN ('pending','retry','leased');
+CREATE INDEX delivery_leased ON relay.delivery(subscription_id) WHERE state='leased';
+-- Each delivery is updated several times; clean up behind it early.
+ALTER TABLE relay.delivery SET (autovacuum_vacuum_scale_factor=0.02,autovacuum_vacuum_threshold=500);
+
+-- Keeps the quota count exact however events are removed.
+CREATE FUNCTION relay.event_removed() RETURNS trigger
+ LANGUAGE plpgsql SET search_path=pg_catalog,relay,pg_temp AS $$
+BEGIN
+ UPDATE relay.source_policy p SET retained=p.retained-g.n
+ FROM (SELECT tenant,source,count(*)::integer AS n FROM gone GROUP BY tenant,source) g
+ WHERE p.tenant=g.tenant AND p.source=g.source;
+ RETURN NULL;
+END $$;
+CREATE TRIGGER removed AFTER DELETE ON relay.event REFERENCING OLD TABLE AS gone
+ FOR EACH STATEMENT EXECUTE FUNCTION relay.event_removed();
 
 -- Optional RFC 3339 time attribute. The cast rejects impossible calendar values.
 CREATE FUNCTION relay.time_ok(v text) RETURNS boolean
@@ -252,7 +268,7 @@ BEGIN
   IF existing.body<>p_body THEN RAISE EXCEPTION 'event identity conflict' USING ERRCODE='23505'; END IF;
   RETURN QUERY SELECT existing.id,true; RETURN;
  END IF;
- IF (SELECT count(*) FROM relay.event e WHERE e.tenant=t AND e.source=p_source)>=policy.max_events THEN
+ IF policy.retained>=policy.max_events THEN
   RAISE EXCEPTION 'source quota exhausted' USING ERRCODE='54000';
  END IF;
  ts:=clock_timestamp();
@@ -260,6 +276,7 @@ BEGIN
  VALUES(t,p_source,k,j->>'type',p_body,ts,ts+make_interval(secs=>policy.ttl_seconds),
         ts+make_interval(secs=>policy.ttl_seconds)+interval '24 hours')
  RETURNING id INTO created;
+ UPDATE relay.source_policy p SET retained=p.retained+1 WHERE p.tenant=t AND p.source=p_source;
  INSERT INTO relay.delivery(event_id,subscription_id,revision,available_at)
  SELECT created,s.id,s.revision,ts FROM relay.subscription s
  WHERE s.tenant=t AND s.source=p_source AND s.enabled AND s.consent
@@ -283,33 +300,45 @@ END $$;
 CREATE FUNCTION relay.claim(p_tenant text,p_lease_seconds integer)
  RETURNS TABLE(delivery_id bigint,generation bigint,attempt integer,subscriber text)
  LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,relay,pg_temp AS $$
-DECLARE chosen bigint; deadline timestamptz; who text; ts timestamptz;
+DECLARE chosen bigint; deadline timestamptz; ts timestamptz; candidate record;
 BEGIN
  PERFORM relay.require_worker(p_tenant);
  IF p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 1 AND 300 THEN
   RAISE EXCEPTION 'invalid lease' USING ERRCODE='22023';
  END IF;
  ts:=clock_timestamp();
- SELECT d.id,e.expires_at,s.subscriber INTO chosen,deadline,who
- FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id JOIN relay.subscription s ON s.id=d.subscription_id
- WHERE e.tenant=p_tenant AND s.tenant=p_tenant AND e.expires_at>ts AND d.attempts<12
- AND s.enabled AND s.consent AND s.revision=d.revision
- AND ((d.state IN ('pending','retry') AND d.available_at<=ts) OR (d.state='leased' AND d.lease_until<=ts))
- AND (SELECT count(*) FROM relay.delivery l WHERE l.subscription_id=s.id AND l.state='leased' AND l.lease_until>ts)<s.max_in_flight
- ORDER BY d.available_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED;
- IF NOT FOUND THEN RETURN; END IF;
+ -- Visit subscriptions by their oldest due delivery, then take that delivery. Each
+ -- step reads the head of delivery_due, so cost does not grow with the backlog or
+ -- with finished deliveries still in retention.
+ FOR candidate IN
+  SELECT s.id,s.revision,s.subscriber FROM relay.subscription s CROSS JOIN LATERAL (
+   SELECT d.available_at,d.id FROM relay.delivery d
+   WHERE d.subscription_id=s.id AND d.revision=s.revision AND d.state IN ('pending','retry','leased')
+   AND d.available_at<=ts AND d.attempts<12 AND (d.state<>'leased' OR d.lease_until<=ts)
+   ORDER BY d.available_at,d.id LIMIT 1) head
+  WHERE s.tenant=p_tenant AND s.enabled AND s.consent
+  AND (SELECT count(*) FROM relay.delivery l WHERE l.subscription_id=s.id AND l.state='leased' AND l.lease_until>ts)<s.max_in_flight
+  ORDER BY head.available_at,head.id
+ LOOP
+  SELECT d.id,e.expires_at INTO chosen,deadline FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id
+  WHERE d.subscription_id=candidate.id AND d.revision=candidate.revision AND d.state IN ('pending','retry','leased')
+  AND d.available_at<=ts AND d.attempts<12 AND (d.state<>'leased' OR d.lease_until<=ts) AND e.expires_at>ts
+  ORDER BY d.available_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED;
+  EXIT WHEN FOUND;
+ END LOOP;
+ IF chosen IS NULL THEN RETURN; END IF;
  ts:=clock_timestamp();
  IF deadline<=ts THEN RETURN; END IF;
  RETURN QUERY UPDATE relay.delivery d SET state='leased',worker=session_user,
  generation=d.generation+1,attempts=d.attempts+1,lease_until=least(deadline,ts+make_interval(secs=>p_lease_seconds))
- WHERE d.id=chosen RETURNING d.id,d.generation,d.attempts,who;
+ WHERE d.id=chosen RETURNING d.id,d.generation,d.attempts,candidate.subscriber;
 END $$;
 
 -- Releases content for a live lease, immediately before sending. The share lock orders
 -- this against withdrawal: once a withdrawal commits, no content is released. Returns
 -- no row when the lease or permission is gone. Content already released cannot be recalled.
 CREATE FUNCTION relay.prepare(p_tenant text,p_delivery bigint,p_generation bigint)
- RETURNS TABLE(event_key text,endpoint text,body bytea,remaining_ms integer)
+ RETURNS TABLE(source text,event_key text,endpoint text,body bytea,remaining_ms integer)
  LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,relay,pg_temp AS $$
 DECLARE d relay.delivery%ROWTYPE; destination text; ts timestamptz;
 BEGIN
@@ -323,7 +352,7 @@ BEGIN
  IF NOT FOUND THEN RETURN; END IF;
  ts:=clock_timestamp();
  IF d.lease_until<=ts THEN RETURN; END IF;
- RETURN QUERY SELECT e.event_key,destination,e.body,(extract(epoch FROM d.lease_until-ts)*1000)::integer
+ RETURN QUERY SELECT e.source,e.event_key,destination,e.body,(extract(epoch FROM d.lease_until-ts)*1000)::integer
  FROM relay.event e WHERE e.id=d.event_id;
 END $$;
 
@@ -368,7 +397,7 @@ BEGIN
  SELECT d.id,CASE WHEN NOT (s.enabled AND s.consent AND s.revision=d.revision) THEN 'withdrawn'
                   WHEN e.expires_at<=ts THEN 'expired' ELSE 'failed' END AS outcome
  FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id JOIN relay.subscription s ON s.id=d.subscription_id
- WHERE e.tenant=p_tenant AND (d.state IN ('pending','retry') OR (d.state='leased' AND d.lease_until<=ts)) AND
+ WHERE e.tenant=p_tenant AND d.state IN ('pending','retry','leased') AND (d.state<>'leased' OR d.lease_until<=ts) AND
  (e.expires_at<=ts OR d.attempts>=12 OR NOT (s.enabled AND s.consent AND s.revision=d.revision))
  ORDER BY d.id LIMIT 100 FOR UPDATE OF d SKIP LOCKED)
  UPDATE relay.delivery d SET state=picked.outcome,worker=NULL,lease_until=NULL FROM picked WHERE d.id=picked.id;
@@ -388,7 +417,7 @@ BEGIN
 END $$;
 -- A program refuses to run against a version it was not built for.
 CREATE FUNCTION relay.schema_version() RETURNS integer
- LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,relay,pg_temp AS 'SELECT 1';
+ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,relay,pg_temp AS 'SELECT 2';
 REVOKE ALL ON ALL TABLES IN SCHEMA relay FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA relay FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA relay FROM PUBLIC;

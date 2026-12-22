@@ -155,6 +155,7 @@ func receive(cert, certKey, keyFile string) error {
 		ts, _ := strconv.ParseInt(r.Header.Get("Webhook-Timestamp"), 10, 64)
 		id := r.Header.Get("Webhook-Id")
 		ok := relay.Verify([][]byte{key}, id, ts, body, r.Header.Get("Webhook-Signature"), time.Now(), time.Minute) == nil
+		// Deduplicate as documented: by Webhook-Id alone.
 		var event struct {
 			Time time.Time `json:"time"`
 		}

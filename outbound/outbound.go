@@ -6,8 +6,10 @@ package outbound
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -32,9 +34,18 @@ type Claim struct {
 
 // Content is released immediately before sending.
 type Content struct {
-	EventID, Endpoint string
-	Body              []byte
-	Remaining         time.Duration // of the lease
+	Source, EventID string
+	Endpoint        string
+	Body            []byte
+	Remaining       time.Duration // of the lease
+}
+
+// MessageID is the Webhook-Id sent for an event. Event IDs are unique only within
+// their source, while receivers deduplicate by this header alone, so it covers
+// both. It is the same for every attempt.
+func MessageID(source, id string) string {
+	sum := sha256.Sum256([]byte(source + "\x00" + id)) // neither part can contain NUL
+	return "evt_" + hex.EncodeToString(sum[:20])
 }
 
 // Outcome of one attempt. Accepted means the endpoint acknowledged receipt, not
@@ -195,10 +206,11 @@ func (w *Worker) attempt(ctx context.Context, c Claim) (Outcome, string, time.Du
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	message := MessageID(content.Source, content.EventID)
 	ts := w.opts.Now().Unix()
 	signatures := make([]string, len(t.keys))
 	for i, key := range t.keys {
-		if signatures[i], err = relay.Sign(key, content.EventID, ts, content.Body); err != nil {
+		if signatures[i], err = relay.Sign(key, message, ts, content.Body); err != nil {
 			return Rejected, "unsignable", 0
 		}
 	}
@@ -208,7 +220,7 @@ func (w *Worker) attempt(ctx context.Context, c Claim) (Outcome, string, time.Du
 	}
 	r.Header.Set("Content-Type", "application/cloudevents+json")
 	r.Header.Set("User-Agent", "GoreeCloud-Relay")
-	r.Header.Set("Webhook-Id", content.EventID)
+	r.Header.Set("Webhook-Id", message)
 	r.Header.Set("Webhook-Timestamp", strconv.FormatInt(ts, 10))
 	r.Header.Set("Webhook-Signature", strings.Join(signatures, " "))
 	resp, err := t.client.Do(r)
@@ -265,8 +277,14 @@ func (w *Worker) Run(ctx context.Context, idle time.Duration, report func(error)
 	var reaped time.Time
 	for ctx.Err() == nil {
 		if time.Since(reaped) >= time.Minute {
-			if _, err := w.queue.Reap(ctx); err != nil && ctx.Err() == nil {
-				report(err)
+			for range 50 { // a withdrawal can close many at once
+				n, err := w.queue.Reap(ctx)
+				if err != nil && ctx.Err() == nil {
+					report(err)
+				}
+				if err != nil || n < 100 {
+					break
+				}
 			}
 			reaped = time.Now()
 		}

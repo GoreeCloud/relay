@@ -1,6 +1,6 @@
 # Relay server
 
-Document revision: rev.1 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:39:27+00:00
+Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T18:01:24+00:00
 
 `relayd` runs event ingress, outbound delivery and retention cleanup in one process. It is development software: tested in disposable containers, not deployed or released. It is a separate Go module in `server/`, so the library stays free of third-party dependencies.
 
@@ -69,6 +69,8 @@ The server bounds request size, time and number, and limits each publisher after
 
 ## Backup and restore
 
+An event is kept for its time to live plus 24 hours. Set `max_events` for each source to at least the number it sends in that period, or it will be refused with `quota_exhausted`.
+
 Back up the `relay` schema with `pg_dump -n relay` or as part of the whole database. Event bodies are not encrypted by Relay, so protect backups as you would the data.
 
 **A backup can predate a withdrawal of consent.** Restore in this order:
@@ -86,4 +88,4 @@ Events accepted after the backup are lost unless senders resend them. Events alr
 
 ## Not covered yet
 
-Schema migration between versions (there is only version 1, and it has never been deployed), high availability, metrics, load limits, and connections to GoreeCloud Identity, GoreeShield, Wardveil or Mesh.
+Schema migration between versions (the current version is 2; staging was recreated rather than migrated), high availability, metrics, load limits, and connections to GoreeCloud Identity, GoreeShield, Wardveil or Mesh.

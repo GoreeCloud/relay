@@ -58,8 +58,8 @@ func (q *Queue) Claim(ctx context.Context, lease time.Duration) (c outbound.Clai
 // Prepare releases content if the lease and the subscription still allow it.
 func (q *Queue) Prepare(ctx context.Context, c outbound.Claim) (o outbound.Content, ok bool, err error) {
 	var ms int64
-	ok, err = q.row(ctx, "prepare", "SELECT event_key, endpoint, body, remaining_ms FROM relay.prepare($1::text, $2::bigint, $3::bigint)",
-		[]any{q.tenant, c.ID, c.Generation}, &o.EventID, &o.Endpoint, &o.Body, &ms)
+	ok, err = q.row(ctx, "prepare", "SELECT source, event_key, endpoint, body, remaining_ms FROM relay.prepare($1::text, $2::bigint, $3::bigint)",
+		[]any{q.tenant, c.ID, c.Generation}, &o.Source, &o.EventID, &o.Endpoint, &o.Body, &ms)
 	o.Remaining = time.Duration(ms) * time.Millisecond
 	return o, ok, err
 }

@@ -1,6 +1,6 @@
 # Relay authenticated ingress
 
-Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:39:27+00:00
+Document revision: rev.3 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T18:01:24+00:00
 
 ## Scope
 
@@ -18,7 +18,7 @@ Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edi
 | `Webhook-Signature` | Exactly one header; Standard Webhooks `v1` HMAC-SHA256 values over the raw body |
 | Body | Structured JSON event, at most 64 KiB, whose `source` is the one configured for the publisher |
 
-`Webhook-Id` cannot contain a dot, because the signed text uses dots as separators. Event IDs sent through ingress therefore cannot contain one either.
+`Webhook-Id` cannot contain a dot, because the signed text uses dots as separators. Event IDs sent through ingress therefore cannot contain one either. Outbound deliveries use a different `Webhook-Id`; see [OUTBOUND](OUTBOUND.md).
 
 ## Response
 

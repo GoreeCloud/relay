@@ -87,7 +87,7 @@ class Stage:
             self.sql((self.private / "logins.sql").read_text())
             self.sql("SET ROLE relay_owner;\n" + (ROOT / "storage/postgres/001-foundation.sql").read_text())
             for n in PUBLISHERS:
-                self.sql(f"""INSERT INTO relay.source_policy VALUES ('staging','{source(n)}',3600,1000);
+                self.sql(f"""INSERT INTO relay.source_policy VALUES ('staging','{source(n)}',3600,100000);
 INSERT INTO relay.publisher_grant VALUES ('pub_{n}','{source(n)}','staging',true);
 INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent,max_in_flight)
 VALUES ('staging','{source(n)}','receiver','{{staging.synthetic}}','https://{RECEIVER}:8443/hook',true,true,4);""")

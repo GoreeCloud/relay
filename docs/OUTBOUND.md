@@ -1,6 +1,6 @@
 # Relay outbound delivery
 
-Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:39:27+00:00
+Document revision: rev.3 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T18:01:24+00:00
 
 ## Scope
 
@@ -8,9 +8,9 @@ Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edi
 
 ## Request
 
-A POST of the exact stored event bytes to the subscription's destination, with `Content-Type: application/cloudevents+json` and Standard Webhooks headers. `Webhook-Id` is the event ID and stays the same across retries. While keys rotate, one signature per key is sent, separated by spaces.
+A POST of the exact stored event bytes to the subscription's destination, with `Content-Type: application/cloudevents+json` and Standard Webhooks headers. `Webhook-Id` is `evt_` followed by a digest of the source and event ID. It stays the same across retries. Event IDs are unique only within their source, so the event ID alone would make a receiver of two sources discard one of them as a repeat. While keys rotate, one signature per key is sent, separated by spaces.
 
-Delivery is at least once. A receiver must verify the signature, check the timestamp and ignore an ID it has already processed.
+Delivery is at least once. A receiver must verify the signature, check the timestamp and ignore a `Webhook-Id` it has already processed.
 
 ## Outcomes
 

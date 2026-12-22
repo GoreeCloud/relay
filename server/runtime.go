@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // runtime is everything built from one reading of the configuration. A reload
 // builds a complete new one before the old one is retired.

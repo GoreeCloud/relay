@@ -108,8 +108,10 @@ def restart(s):
     report("relay restart under load", drained and lost == 0, restart_seconds=took, first=first["results"], second=second["results"], receiver=r)
 
 
-def load(s):
-    clear(s)
+def load(s, step="load", history=0):
+    if not history:
+        clear(s)
+    s.receiver("reset=1")
     host_is_safe()
     peak, stop = {}, threading.Event()
 
@@ -126,7 +128,7 @@ def load(s):
     sampler.start()
     began = time.time()
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        sent = list(pool.map(lambda n: s.send(n, "load", 900, 4), PUBLISHERS))
+        sent = list(pool.map(lambda n: s.send(n, step.replace(" ", "-"), 900, 4), PUBLISHERS))
     accepted = time.time() - began
     drained = s.drain(240)
     delivered = time.time() - began
@@ -134,12 +136,25 @@ def load(s):
     sampler.join()
     r = s.receiver()
     ok = drained and all(x["results"] == {"202 accepted": 900} for x in sent) and r["events"] == 3600 and not r["repeated"]
-    report("load", ok, events=3600, accept_seconds=round(accepted, 1), deliver_seconds=round(delivered, 1), accepted_per_second=round(3600 / accepted, 1),
+    report(step, ok, events=3600, already_stored=history, accept_seconds=round(accepted, 1), deliver_seconds=round(delivered, 1), accepted_per_second=round(3600 / accepted, 1),
            delivered_per_second=round(3600 / delivered, 1), publishers=sent, receiver=r, peak=peak)
     size = s.sql("SELECT pg_size_pretty(pg_total_relation_size('relay.event')+pg_total_relation_size('relay.delivery'));")
-    over = s.send("one", "over", 101)
-    report("source quota", over["results"].get("429 quota_exhausted") == 1, results=over["results"], stored=size)
+    report("stored", True, size=size)
     host_is_safe()
+
+
+def load_again(s):
+    """The same load on top of the first one's finished deliveries."""
+    load(s, "load with history", 3600)
+
+
+def quota(s):
+    where = f"WHERE source='{source('one')}'"
+    s.sql(f"UPDATE relay.source_policy SET max_events=retained+5 {where};")
+    over = s.send("one", "over", 6)
+    s.sql(f"UPDATE relay.source_policy SET max_events=100000 {where};")
+    s.drain()
+    report("source quota", over["results"] == {"202 accepted": 5, "429 quota_exhausted": 1}, results=over["results"])
 
 
 def restore(s):
@@ -169,7 +184,7 @@ def restore(s):
 
 if __name__ == "__main__":
     stage = Stage(sys.argv[1])
-    for step in (delivery, withdrawal, outage, restart, load, restore):
+    for step in (delivery, withdrawal, outage, restart, load, load_again, quota, restore):
         host_is_safe()
         step(stage)
     clear(stage)
