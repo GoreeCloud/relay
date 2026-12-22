@@ -1,0 +1,11 @@
+*
+!LICENSE
+!go.mod
+!relay.go
+!ingress/*.go
+!outbound/*.go
+!pgstore/*.go
+!server/*.go
+!server/go.mod
+!server/go.sum
+**/*_test.go

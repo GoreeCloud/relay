@@ -1,5 +1,5 @@
 -- Original GoreeCloud development schema. Run once as a dedicated migration owner.
--- Requires pre-provisioned NOLOGIN relay_publisher and relay_worker roles.
+-- Requires pre-provisioned NOLOGIN relay_publisher, relay_worker and relay_maintenance roles.
 BEGIN;
 CREATE SCHEMA relay;
 REVOKE ALL ON SCHEMA relay FROM PUBLIC;
@@ -375,9 +375,10 @@ BEGIN
  GET DIAGNOSTICS n=ROW_COUNT; RETURN n;
 END $$;
 
--- Owner-only bounded expiry retention purge. Not an automatic timer.
+-- Bounded removal of events past retention, for a dedicated maintenance login that can
+-- read nothing. Not an automatic timer; returns only a count.
 CREATE FUNCTION relay.purge_expired() RETURNS integer
- LANGUAGE plpgsql SET search_path=pg_catalog,relay,pg_temp AS $$
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,relay,pg_temp AS $$
 DECLARE n integer;
 BEGIN
  WITH picked AS (SELECT e.id FROM relay.event e WHERE e.purge_at<=clock_timestamp()
@@ -385,10 +386,15 @@ BEGIN
  DELETE FROM relay.event e USING picked WHERE e.id=picked.id;
  GET DIAGNOSTICS n=ROW_COUNT; RETURN n;
 END $$;
+-- A program refuses to run against a version it was not built for.
+CREATE FUNCTION relay.schema_version() RETURNS integer
+ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,relay,pg_temp AS 'SELECT 1';
 REVOKE ALL ON ALL TABLES IN SCHEMA relay FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA relay FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA relay FROM PUBLIC;
-GRANT USAGE ON SCHEMA relay TO relay_publisher,relay_worker;
+GRANT USAGE ON SCHEMA relay TO relay_publisher,relay_worker,relay_maintenance;
+GRANT EXECUTE ON FUNCTION relay.schema_version() TO relay_publisher,relay_worker,relay_maintenance;
+GRANT EXECUTE ON FUNCTION relay.purge_expired() TO relay_maintenance;
 GRANT EXECUTE ON FUNCTION relay.publish(text,bytea) TO relay_publisher;
 GRANT EXECUTE ON FUNCTION relay.claim(text,integer),relay.prepare(text,bigint,bigint),
  relay.finish(text,bigint,bigint,text,integer),relay.reap(text) TO relay_worker;

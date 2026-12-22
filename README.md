@@ -1,10 +1,10 @@
 # GoreeCloud Relay
 
-Document revision: rev.4 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:12:24+00:00
+Document revision: rev.5 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:39:27+00:00
 
 A self-hosted event transport project for reliable webhook and event delivery. Independent transport ownership; Mesh coordinates integrations, Notify owns user-facing notifications, and Open Sync owns application-state reconciliation. No private deployment defaults.
 
-**Development foundation only:** Go library for bounded structured event-envelope validation, HMAC v1 webhook signatures (raw decoded keys), key rotation and timestamp tolerance, and bounded retry-delay calculation; a PostgreSQL schema for source-scoped durable acceptance, finite-retention deduplication and a leased outbox ([contract](docs/PERSISTENCE.md)); and an HTTP handler that authenticates signed events and commits them to that schema ([contract and threat model](docs/INGRESS.md)); and a worker that sends deliveries to consented subscribers over HTTPS ([contract and threat model](docs/OUTBOUND.md)). No server binary, broker, client, live permissions, UI, or deployment. Signatures do not substitute for authorization, and deduplication lasts only as long as retention. Validation is a supported subset, not complete CloudEvents conformance. Do not expose this library directly as a service.
+**Development foundation only:** Go library for bounded structured event-envelope validation, HMAC v1 webhook signatures (raw decoded keys), key rotation and timestamp tolerance, and bounded retry-delay calculation; a PostgreSQL schema for source-scoped durable acceptance, finite-retention deduplication and a leased outbox ([contract](docs/PERSISTENCE.md)); and an HTTP handler that authenticates signed events and commits them to that schema ([contract and threat model](docs/INGRESS.md)); and a worker that sends deliveries to consented subscribers over HTTPS ([contract and threat model](docs/OUTBOUND.md)); and `relayd`, a server that runs them ([operation, backup and restore](docs/SERVER.md)). No broker, client, live permissions, UI, or deployment. Signatures do not substitute for authorization, and deduplication lasts only as long as retention. Validation is a supported subset, not complete CloudEvents conformance. Do not expose it to the internet yet.
 
 ## Local verification
 Go 1.27; no external modules.
@@ -24,4 +24,4 @@ cd tests/e2e && go test -race -v ./...
 ```
 
 ## Standards and license
-Original Go implementation, referencing the [CloudEvents specification](https://github.com/cloudevents/spec) and [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks), with no imported third-party source. Apache-2.0; see LICENSE. Deployment, MIPS, a server with TLS, and subscription management remain unimplemented. See docs/ for scope and planned gates.
+Original Go implementation, referencing the [CloudEvents specification](https://github.com/cloudevents/spec) and [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks), with no imported third-party source. Apache-2.0; see LICENSE. Deployment, MIPS and subscription management remain unimplemented. See docs/ for scope and planned gates.

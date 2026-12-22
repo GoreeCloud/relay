@@ -50,6 +50,9 @@ type Publisher struct {
 	Source   string
 	Keys     [][]byte // decoded secret bytes; more than one only while rotating
 	Acceptor Acceptor
+	// Allow is an optional rate limit. It is asked only after authentication, so
+	// a stranger cannot use up a publisher's allowance.
+	Allow func() bool
 }
 
 // Options holds limits. Zero values select the defaults.
@@ -207,6 +210,11 @@ func (h *handler) accept(w http.ResponseWriter, r *http.Request) {
 	}
 	if key.Source != p.Source {
 		reply(http.StatusForbidden, "source_denied")
+		return
+	}
+	if p.Allow != nil && !p.Allow() {
+		w.Header().Set("Retry-After", "1")
+		reply(http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	select {

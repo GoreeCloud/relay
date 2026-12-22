@@ -1,10 +1,10 @@
 # Relay authenticated ingress
 
-Document revision: rev.1 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T11:38:22+00:00
+Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:39:27+00:00
 
 ## Scope
 
-`ingress` is an HTTP handler, not a server. `pgstore` connects it to the schema in [PERSISTENCE](PERSISTENCE.md). There is no listener, TLS, configuration loader, binary or deployment. Mesh orchestrates integrations and may consume this contract; Relay owns event transport, Notify owns recipient delivery and Open Sync owns application state.
+`ingress` is an HTTP handler, not a server. `pgstore` connects it to the schema in [PERSISTENCE](PERSISTENCE.md). The program that runs it is described in [SERVER](SERVER.md). Mesh orchestrates integrations and may consume this contract; Relay owns event transport, Notify owns recipient delivery and Open Sync owns application state.
 
 ## Request
 
@@ -33,6 +33,7 @@ The body is `{"status":"<code>"}`. It never contains payloads, storage IDs or er
 | 409 | `identity_conflict` | This ID was already used with different bytes. |
 | 413, 415 | `too_large`, `unsupported_media_type` | Fix the request. |
 | 429 | `quota_exhausted` | Retained events fill the source quota. Space returns when they are purged. |
+| 429 | `rate_limited` | Too many requests. Wait at least the `Retry-After` time, then resend. |
 | 503 | `busy`, `unavailable` | Resend the same bytes with a new timestamp and signature. |
 
 A 503 can follow a commit whose confirmation was lost. Resending identical bytes returns `duplicate`, so a sender never needs to guess. This holds only within retention.

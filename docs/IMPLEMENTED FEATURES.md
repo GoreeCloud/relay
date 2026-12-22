@@ -1,6 +1,6 @@
 # Implemented features
 
-Document revision: rev.5 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:12:24+00:00
+Document revision: rev.6 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:39:27+00:00
 
 Development foundation: bounded envelope validation, HMAC v1 signing/verification with rotation/timestamp checks, and bounded retry calculation.
 
@@ -12,4 +12,6 @@ Development subscriptions (same tests): one delivery per event and permitted sub
 
 Development outbound worker (PostgreSQL 16 and 18, end-to-end tests with a verifying HTTPS receiver on loopback): exact signed body; private and metadata addresses refused at connection time unless an operator opens a private network for one subscriber; retry, rejection and repeat after a lost result; withdrawal during a lease. See [OUTBOUND](OUTBOUND.md).
 
-Limits: no server binary, inbound TLS, request rate limiting or processing receipts, no payload encryption, no live Identity, no GoreeShield connection or way for a person to set consent, no field-level minimization, no backup/restore, migration, performance or production qualification. No UI, production security or MIPS qualification.
+Development server (same tests, plus the container image running read-only without capabilities): configuration and secret-file checks, key and certificate rotation by reload, rejected bad reloads, refusal of elevated or shared database logins, per-publisher rate limits, probes, database outage and recovery, delivery finished during shutdown, retention cleanup, and restore from a backup older than a consent withdrawal. See [SERVER](SERVER.md).
+
+Limits: no address-based limits for unauthenticated clients, metrics or processing receipts, no payload encryption, no live Identity, no GoreeShield connection or way for a person to set consent, no field-level minimization, no version-to-version migration, performance or production qualification. No UI, production security or MIPS qualification.
