@@ -1,0 +1,86 @@
+# Private staging trial with synthetic events. No host port, no route out.
+# Created and driven by stage.py; see README.md.
+name: goreecloud-relay-staging
+
+x-locked: &locked
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: { driver: local, options: { max-size: 5m, max-file: "2" } }
+
+services:
+  database:
+    <<: *locked
+    image: postgres@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    user: "70:70"
+    network_mode: none
+    env_file: [private/database.env]
+    environment:
+      POSTGRES_DB: relay
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+    command: ["-c", "listen_addresses=", "-c", "max_connections=60", "-c", "shared_buffers=64MB"]
+    volumes: ["data:/var/lib/postgresql", "socket:/var/run/postgresql"]
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    stop_grace_period: 60s
+    healthcheck:
+      # The image runs a temporary server while it initializes; wait for the real one.
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -q -d relay -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  relay:
+    <<: *locked
+    image: ${RELAY_IMAGE:?}
+    user: "${RELAY_USER:?}"
+    depends_on: { database: { condition: service_healthy } }
+    networks: { trial: { ipv4_address: 172.30.64.2 } }
+    volumes: ["./private/relay:/etc/relay:ro", "socket:/run/postgresql:ro"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    stop_grace_period: 30s
+
+  receiver:
+    <<: *locked
+    image: ${RELAY_IMAGE:?}
+    user: "${RELAY_USER:?}"
+    entrypoint: ["/probe"]
+    command: ["receive", "-cert", "/keys/receiver.pem", "-cert-key", "/keys/receiver-tls.key", "-key", "/keys/receiver.key"]
+    networks: { trial: { ipv4_address: 172.30.64.3 } }
+    volumes: ["./private/probe:/probe:ro", "./private/receiver:/keys:ro"]
+    healthcheck: { test: ["CMD", "/probe", "control"], interval: 30s, timeout: 5s }
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+
+  sender:
+    <<: *locked
+    profiles: [tools]
+    restart: "no"
+    image: ${RELAY_IMAGE:?}
+    user: "${RELAY_USER:?}"
+    entrypoint: ["/probe"]
+    networks: { trial: {} }
+    volumes: ["./private/probe:/probe:ro", "./private/sender:/keys:ro"]
+    healthcheck: { disable: true }
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+
+networks:
+  trial:
+    internal: true
+    ipam: { config: [{ subnet: 172.30.64.0/28 }] }
+
+volumes:
+  data: {}
+  socket: {}
