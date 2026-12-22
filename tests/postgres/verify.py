@@ -43,10 +43,101 @@ def payload(key,source="urn:example:source",data=None):
 def pub(body,user="pub_a",source="urn:example:source",error=None):
     return sql("SELECT event_id,duplicate FROM relay.publish('"+source+"',decode('"+body.hex()+"','hex'));",user,error)
 def claim(user="worker_a",tenant="a",seconds=60):
-    return sql("SELECT event_id,generation,attempt,event_key FROM relay.claim('"+tenant+"',"+str(seconds)+");",user)
-def finish(row,user="worker_a",tenant="a",accepted="true",retry=1,error=None):
+    """delivery|generation|attempt|subscriber, plus the event key looked up by the owner."""
+    row=sql("SELECT delivery_id,generation,attempt,subscriber FROM relay.claim('"+tenant+"',"+str(seconds)+");",user)
+    return row and row+"|"+sql("SELECT e.event_key FROM relay.event e JOIN relay.delivery d ON d.event_id=e.id WHERE d.id="+row.split("|")[0]+";")
+def prepare(row,user="worker_a",tenant="a"):
     i,g,*_=row.split("|")
-    return sql(f"SELECT relay.finish('{tenant}',{i},{g},{accepted},{retry});",user,error)
+    return sql(f"SELECT event_key,endpoint,encode(body,'hex'),remaining_ms BETWEEN 1 AND 300000 FROM relay.prepare('{tenant}',{i},{g});",user)
+def finish(row,user="worker_a",tenant="a",outcome="accepted",retry=1,error=None):
+    i,g,*_=row.split("|")
+    return sql(f"SELECT relay.finish('{tenant}',{i},{g},'{outcome}',{retry});",user,error)
+def subscribe(name,source,tenant,types="{*}",enabled=True,consent=True,error=None,endpoint=None):
+    return sql(f"""INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent)
+ VALUES('{tenant}','{source}','{name}','{types}','{endpoint or 'https://'+name+'.example/hook'}',{enabled},{consent});""",error=error)
+def fanout():
+    """Subscriptions, consent and withdrawal, in a tenant of its own."""
+    src,t="urn:example:fan","f"
+    states=lambda key: sql(f"""SELECT string_agg(s.subscriber||'='||d.state,' ' ORDER BY s.subscriber) FROM relay.delivery d
+ JOIN relay.event e ON e.id=d.event_id JOIN relay.subscription s ON s.id=d.subscription_id WHERE e.source='{src}' AND e.event_key='{key}';""")
+    change=lambda name,what: sql(f"UPDATE relay.subscription SET {what} WHERE tenant='{t}' AND subscriber='{name}';")
+    send=lambda key: pub(payload(key,src),source=src)
+    take=lambda: claim(tenant=t)
+    assert send("alone").endswith("|f") and states("alone")==""
+    subscribe("no-consent",src,t,consent=False); subscribe("not-enabled",src,t,enabled=False)
+    subscribe("every",src,t); subscribe("typed",src,t,types="{example.created,example.b}"); subscribe("other",src,t,types="{example.b}")
+    sql(f"INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint) VALUES('{t}','{src}','default','{{*}}','https://d.example');")
+    send("one"); assert states("one")=="every=pending typed=pending",states("one")
+    # A grant is not retroactive, for new or already waiting events.
+    change("no-consent","consent=true"); assert states("one")=="every=pending typed=pending"
+    change("no-consent","consent=false")
+    # Claiming discloses no content; preparing needs the exact live lease.
+    a=take(); b=take(); assert {a.split("|")[3],b.split("|")[3]}=={"every","typed"} and take()==""
+    if a.split("|")[3]!="every": a,b=b,a
+    assert prepare(a,tenant=t)=="one|https://every.example/hook|"+payload("one",src).hex()+"|t"
+    i,g,*_=a.split("|")
+    assert prepare(a,"worker_a2",t)=="" and prepare(a,tenant="a")=="" and prepare(f"{i}|{int(g)+1}",tenant=t)==""
+    sql("SELECT * FROM relay.prepare('b',"+i+","+g+");","worker_a","42501")
+    # Withdrawal after a claim: no content, and a failed attempt does not retry.
+    change("typed","consent=false")
+    assert prepare(b,tenant=t)=="" and finish(b,tenant=t,outcome="retry")=="withdrawn" and finish(a,tenant=t)=="accepted"
+    assert states("one")=="every=accepted typed=withdrawn"
+    # Granting again, or moving the destination, never revives what was waiting.
+    change("typed","consent=true"); send("two"); assert states("two")=="every=pending typed=pending"
+    change("typed","consent=false"); change("typed","consent=true"); change("every","endpoint='https://moved.example/hook'")
+    assert take()=="" and sql("SELECT relay.reap('f');","worker_a")=="2" and states("two")=="every=withdrawn typed=withdrawn"
+    # Unrelated or repeated settings leave waiting deliveries alone.
+    send("three"); change("every","consent=true,max_in_flight=1"); change("typed","enabled=false")
+    a=take(); assert a.split("|")[3]=="every" and take()=="" and prepare(a,tenant=t).startswith("three|https://moved.example/hook|")
+    # A slow subscriber holds at most its own share.
+    change("typed","enabled=true"); send("four")
+    b=take(); assert b.split("|")[3:]==["typed","four"] and take()==""
+    assert finish(a,tenant=t,outcome="rejected")=="failed" and finish(b,tenant=t)=="accepted"
+    a=take(); assert a.split("|")[3:]==["every","four"]
+    # An uncommitted withdrawal already blocks release, and wins once committed.
+    cmd=["docker","exec","-i",cid,"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","postgres","-d","postgres"]
+    w=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    w.stdin.write("BEGIN; UPDATE relay.subscription SET consent=false WHERE tenant='f' AND subscriber='every'; SELECT 'held';\n"); w.stdin.flush()
+    assert w.stdout.readline().strip()=="held"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        waiting=pool.submit(prepare,a,"worker_a",t); time.sleep(1); assert not waiting.done()
+        w.communicate("COMMIT;\n",timeout=20); assert waiting.result()==""
+    assert finish(a,tenant=t,outcome="retry")=="withdrawn"
+    change("every","consent=true")
+    # Five attempts, then failed.
+    send("five"); change("typed","enabled=false")
+    for n in range(1,6):
+        a=take(); assert a.split("|")[2:]==[str(n),"every","five"],a
+        assert finish(a,tenant=t,outcome="retry")==("retry" if n<5 else "failed")
+        sql("UPDATE relay.delivery SET available_at=clock_timestamp() WHERE state='retry';")
+    finish(a,tenant=t,outcome="done",error="22023")
+    for user in ("pub_a","worker_a"):
+        for table in ("subscription","subscription_history","delivery","event","worker_grant"):
+            sql("SELECT * FROM relay."+table+";",user,"42501")
+        sql("UPDATE relay.subscription SET consent=true;",user,"42501")
+        sql("SELECT relay.require_worker('f');",user,"42501")
+    for bad in ("http://x.example","https://user@x.example","https://","https://x.example/a b","https://x.example/#f","https://x.example?q","file:///x","https://x.example\\y"):
+        subscribe("bad",src,t,endpoint=bad,error="23514")
+    for bad in ("{}","{NULL}","{\"\"}","{\" x\"}","{{a},{b}}"): subscribe("bad",src,t,types=bad,error="23514")
+    subscribe("Bad Name",src,t,error="23514",endpoint="https://x.example"); subscribe("every",src,t,error="23505")
+    for fixed in ("tenant='a'","subscriber='x'","source='urn:example:source'"):
+        sql("UPDATE relay.subscription SET "+fixed+" WHERE tenant='f' AND subscriber='every';",error="55000")
+    have=int(sql("SELECT count(*) FROM relay.subscription WHERE tenant='f';"))
+    for n in range(have,64): subscribe("n"+str(n),src,t,enabled=False)
+    subscribe("n64",src,t,error="54000")
+    # The record covers every decision, including removal, and nothing immaterial.
+    sql("DELETE FROM relay.subscription WHERE tenant='f' AND subscriber='typed';")
+    log=sql("SELECT action||revision||consent||enabled||changed_by FROM relay.subscription_history WHERE subscriber='typed' ORDER BY id;").split()
+    assert log==["created1truetruepostgres","changed2falsetruepostgres","changed3truetruepostgres","changed4falsetruepostgres","changed5truetruepostgres",
+                 "changed6truefalsepostgres","changed7truetruepostgres","changed8truefalsepostgres","removed8truefalsepostgres"],log
+    # A login recreated under the same name inherits nothing.
+    sql("CREATE ROLE temp LOGIN; GRANT relay_publisher,relay_worker TO temp; INSERT INTO relay.publisher_grant VALUES('temp','"+src+"','f',true); INSERT INTO relay.worker_grant VALUES('temp','f',true);")
+    assert pub(payload("temp",src),"temp",src).endswith("|f"); claim("temp",t)
+    sql("DROP ROLE temp; CREATE ROLE temp LOGIN; GRANT relay_publisher,relay_worker TO temp;")
+    pub(payload("temp",src),"temp",src,"42501"); sql("SELECT * FROM relay.claim('f',1);","temp","42501")
+    sql("INSERT INTO relay.worker_grant VALUES('nobody','f',true);",error="42704")
+    sql("INSERT INTO relay.worker_grant VALUES('relay_worker','f',true);",error="42704")
+    sql("UPDATE relay.worker_grant SET principal='worker_b' WHERE principal='temp';",error="55000")
 def publish_after_snapshot(level,first,second,source):
     """Commit `first` while a second session at `level` already holds a snapshot."""
     cmd=["docker","exec","-i",cid,"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-v","VERBOSITY=verbose",
@@ -75,10 +166,12 @@ GRANT relay_worker TO worker_a,worker_a2,worker_b;
 GRANT CREATE ON DATABASE postgres TO relay_owner;""")
         sql("SET ROLE relay_owner;\n"+(ROOT/"storage/postgres/001-foundation.sql").read_text())
         sql("""INSERT INTO relay.source_policy VALUES ('a','urn:example:source',300,20),('b','urn:example:source',300,20),
- ('a','urn:example:quota',60,1),('a','urn:example:race',60,3);
+ ('a','urn:example:quota',60,1),('a','urn:example:race',60,3),('f','urn:example:fan',300,50);
 INSERT INTO relay.publisher_grant VALUES ('pub_a','urn:example:source','a',true),('pub_b','urn:example:source','b',true),
- ('pub_a','urn:example:quota','a',true),('pub_a','urn:example:race','a',true),('denied','urn:example:source','a',false);
-INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',true),('worker_b','b',true);""")
+ ('pub_a','urn:example:quota','a',true),('pub_a','urn:example:race','a',true),('pub_a','urn:example:fan','f',true),('denied','urn:example:source','a',false);
+INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',true),('worker_b','b',true),
+ ('worker_a','f',true),('worker_a2','f',true);""")
+        for tenant in ("a","b"): subscribe("main","urn:example:source",tenant)
         assert sql("SELECT rolsuper,rolcreaterole,rolbypassrls FROM pg_roles WHERE rolname='relay_owner';")=="f|f|f"
         first=pub(payload("one")); assert first.endswith("|f")
         assert pub(payload("one"))==first.replace("|f","|t")
@@ -115,11 +208,11 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             rows=list(pool.map(lambda _:pub(payload("race")),range(6)))
         assert len({r.split("|")[0] for r in rows})==1 and sum(r.endswith("|f") for r in rows)==1
-        assert sql("SELECT count(*) FROM relay.event e JOIN relay.outbox o ON o.event_id=e.id WHERE e.event_key='race';")=="1"
+        assert sql("SELECT count(*) FROM relay.event e JOIN relay.delivery d ON d.event_id=e.id WHERE e.event_key='race';")=="1"
         body=payload("rollback").hex()
         sql("BEGIN; SELECT * FROM relay.publish('urn:example:source',decode('"+body+"','hex')); ROLLBACK;","pub_a")
         assert sql("SELECT count(*) FROM relay.event WHERE event_key='rollback';")=="0"
-        assert sql("SELECT count(*) FROM relay.event e LEFT JOIN relay.outbox o ON o.event_id=e.id WHERE o.event_id IS NULL;")=="0"
+        assert sql("SELECT count(*) FROM relay.event e LEFT JOIN relay.delivery d ON d.event_id=e.id WHERE d.id IS NULL AND e.source='urn:example:source';")=="0"
         # A non-owner may SET ROLE to its capability group, but the session identity is stable.
         sql("SET ROLE relay_publisher; SELECT * FROM relay.publish('urn:example:source',decode('00','hex'));","denied","42501")
         # Concurrent distinct events never exceed the source quota.
@@ -143,6 +236,8 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         assert winner.endswith("|t") and out.strip()==winner,(winner,out)
         sql("DELETE FROM relay.event WHERE source='"+race+"';")
         print("PASS concurrent duplicate, quota race, stale snapshot refusal and transaction rollback",flush=True)
+        fanout()
+        print("PASS fan-out, consent, withdrawal ordering, in-flight limit, decision record and recreated logins",flush=True)
         a=claim(seconds=1); assert a.endswith("|one")
         b=claim("worker_b","b"); assert b.endswith("|one")
         finish(a,"worker_a2",error="42501")
@@ -151,8 +246,8 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         time.sleep(1.2)
         a2=claim("worker_a2"); assert a2.split("|")[0]==a.split("|")[0] and a2.split("|")[1]=="2"
         finish(a,error="42501")
-        assert finish(a2,"worker_a2",accepted="false")=="retry"
-        sql("UPDATE relay.outbox SET available_at=clock_timestamp()-interval '1 day' WHERE event_id="+a2.split("|")[0]+";")
+        assert finish(a2,"worker_a2",outcome="retry")=="retry"
+        sql("UPDATE relay.delivery SET available_at=clock_timestamp()-interval '1 day' WHERE id="+a2.split("|")[0]+";")
         a3=claim(); assert a3.split("|")[:2]==[a2.split("|")[0],"3"]
         # Same worker, different generation: must deny independently of worker identity.
         finish(a,error="42501")
@@ -167,29 +262,31 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         pub(payload("revoked"),error="42501")
         sql("UPDATE relay.publisher_grant SET enabled=true WHERE principal='pub_a' AND source='urn:example:source';")
         # Claim distinct deliveries under competing workers.
+        pub(payload("second"))
+        assert sql("SELECT count(*) FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id WHERE e.tenant='a' AND d.state='pending';")=="2"
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             c,d=list(pool.map(lambda u:claim(u),["worker_a","worker_a2"]))
         assert c and d and c.split("|")[0]!=d.split("|")[0]
         assert finish(c)=="accepted"; assert finish(d,"worker_a2")=="accepted"
         # Recover an exhausted lease and expire/purge an old record.
         ex=pub(payload("exhausted")).split("|")[0]
-        sql("UPDATE relay.outbox SET state='leased',attempts=5,generation=5,worker='worker_a',lease_until=clock_timestamp()-interval '1 second' WHERE event_id="+ex+";")
+        sql("UPDATE relay.delivery SET state='leased',attempts=5,generation=5,worker='worker_a',lease_until=clock_timestamp()-interval '1 second' WHERE event_id="+ex+";")
         assert sql("SELECT relay.reap('a');","worker_a")=="1"
-        assert sql("SELECT state FROM relay.outbox WHERE event_id="+ex+";")=="failed"
+        assert sql("SELECT state FROM relay.delivery WHERE event_id="+ex+";")=="failed"
         old=pub(payload("old")).split("|")[0]
         sql("UPDATE relay.event SET accepted_at=clock_timestamp()-interval '2 days',expires_at=clock_timestamp()-interval '25 hours',purge_at=clock_timestamp()-interval '1 hour' WHERE id="+old+";")
         assert sql("SELECT relay.reap('a');","worker_a")=="1"
-        assert sql("SELECT state FROM relay.outbox WHERE event_id="+old+";")=="expired"
+        assert sql("SELECT state FROM relay.delivery WHERE event_id="+old+";")=="expired"
         assert sql("SET ROLE relay_owner; SELECT relay.purge_expired();")=="1"
-        assert sql("SELECT count(*) FROM relay.outbox WHERE event_id="+old+";")=="0"
+        assert sql("SELECT count(*) FROM relay.delivery WHERE event_id="+old+";")=="0"
         print("PASS lease fencing, scope, retries, revocation, competing claims, reaping and retention",flush=True)
         committed=pub(payload("survives"))
         # Exact disposable container, same anonymous data volume; abrupt termination.
         docker("kill","--signal","KILL",cid)
         docker("start",cid); ready()
         assert pub(payload("survives"))==committed.replace("|f","|t")
-        assert sql("SELECT count(*) FROM relay.outbox WHERE event_id="+committed.split("|")[0]+";")=="1"
-        print("PASS abrupt restart and durable event/outbox recovery",flush=True)
+        assert sql("SELECT count(*) FROM relay.delivery WHERE event_id="+committed.split("|")[0]+";")=="1"
+        print("PASS abrupt restart and durable event/delivery recovery",flush=True)
     finally:
         if cid:
             # Only the exact container created by this process, including its anonymous volume.

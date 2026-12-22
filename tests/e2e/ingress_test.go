@@ -106,7 +106,9 @@ ALTER ROLE pub_a SET default_transaction_isolation = 'repeatable read';
 GRANT CREATE ON DATABASE postgres TO relay_owner;`)
 	admin("SET ROLE relay_owner;\n" + string(schema))
 	admin(`INSERT INTO relay.source_policy VALUES ('a','` + source + `',300,5),('b','` + source + `',300,5);
-INSERT INTO relay.publisher_grant VALUES ('pub_a','` + source + `','a',true),('pub_b','` + source + `','b',true);`)
+INSERT INTO relay.publisher_grant VALUES ('pub_a','` + source + `','a',true),('pub_b','` + source + `','b',true);
+INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent)
+SELECT t,'` + source + `','main','{*}','https://main.example/hook',true,true FROM unnest(ARRAY['a','b']) t;`)
 
 	open := func(user string) *pgstore.Store {
 		t.Helper()
@@ -166,7 +168,7 @@ INSERT INTO relay.publisher_grant VALUES ('pub_a','` + source + `','a',true),('p
 	}
 	count := func(where string) string {
 		t.Helper()
-		return admin("SELECT count(*) FROM relay.event e JOIN relay.outbox o ON o.event_id=e.id WHERE " + where + ";")
+		return admin("SELECT count(*) FROM relay.event e JOIN relay.delivery d ON d.event_id=e.id WHERE " + where + ";")
 	}
 
 	// pub_a's role default is REPEATABLE READ, which the schema refuses, so this

@@ -1,6 +1,8 @@
 # Changelogs
 
-Document revision: rev.3 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T11:38:22+00:00
+Document revision: rev.4 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:06:32+00:00
+
+2026-12-22 — Subscriptions with fan-out, replacing the single outbox row per event. Delivery requires both operator enablement and recorded consent; withdrawal stops waiting and leased deliveries. Workers now claim without content and call prepare before sending. Grants are pinned to a login's OID. The worker functions are incompatible with the previous development schema, which was never deployed.
 
 2026-12-22 — Authenticated HTTP ingress handler and database/sql store adapter. Requests are verified by HMAC, bound to one configured source, and committed before a 202 response. End-to-end tests use a real PostgreSQL 16 and 18, including outage and restart. No server binary, release or deployment.
 
