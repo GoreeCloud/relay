@@ -1,0 +1,31 @@
+{
+  "listen": ":8080",
+  "health_listen": "127.0.0.1:8081",
+  "behind_tls_proxy": true,
+  "allow_plaintext_database": false,
+  "publishers": [
+    {
+      "name": "example-app",
+      "source": "urn:example:app",
+      "key_files": ["secrets/example-app.key"],
+      "database_url_file": "secrets/publisher-example-app.db",
+      "rate_per_minute": 600
+    }
+  ],
+  "tenants": [
+    {
+      "name": "family",
+      "database_url_file": "secrets/worker-family.db",
+      "workers": 2,
+      "subscribers": {
+        "example-receiver": {
+          "key_files": ["secrets/example-receiver.key"],
+          "private_networks": ["10.0.0.5/32"],
+          "ports": [443],
+          "ca_file": "private-ca.pem"
+        }
+      }
+    }
+  ],
+  "maintenance": { "database_url_file": "secrets/maintenance.db" }
+}

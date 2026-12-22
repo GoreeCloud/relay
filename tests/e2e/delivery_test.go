@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GoreeCloud/relay"
+	"github.com/GoreeCloud/relay/internal/pgtest"
 	"github.com/GoreeCloud/relay/outbound"
 	"github.com/GoreeCloud/relay/pgstore"
 )
@@ -76,8 +77,8 @@ func (h *hooked) Finish(ctx context.Context, c outbound.Claim, o outbound.Outcom
 }
 
 func TestDeliveryToSubscribers(t *testing.T) {
-	f := database(t)
-	mainServer, quiet := &receiver{key: random(t), got: map[string]int{}}, &receiver{key: random(t), got: map[string]int{}}
+	f := pgtest.Start(t)
+	mainServer, quiet := &receiver{key: pgtest.Random(t), got: map[string]int{}}, &receiver{key: pgtest.Random(t), got: map[string]int{}}
 	serve := func(v *receiver) (string, outbound.Target) {
 		s := httptest.NewTLSServer(v)
 		t.Cleanup(s.Close)
@@ -96,7 +97,7 @@ func TestDeliveryToSubscribers(t *testing.T) {
 	}
 	mainURL, mainTarget := serve(mainServer)
 	quietURL, quietTarget := serve(quiet)
-	f.admin(`CREATE ROLE pub LOGIN; CREATE ROLE work LOGIN; GRANT relay_publisher TO pub; GRANT relay_worker TO work;
+	f.Admin(`CREATE ROLE pub LOGIN; CREATE ROLE work LOGIN; GRANT relay_publisher TO pub; GRANT relay_worker TO work;
 ALTER ROLE work SET default_transaction_isolation = 'serializable';
 INSERT INTO relay.source_policy VALUES ('a','` + source + `',300,100);
 INSERT INTO relay.publisher_grant VALUES ('pub','` + source + `','a',true);
@@ -105,7 +106,7 @@ INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,ena
  ('a','` + source + `','main','{example.created}','` + mainURL + `',true,true),
  ('a','` + source + `','quiet','{*}','` + quietURL + `',true,false);`)
 	open := func(user string) *sql.DB {
-		db, err := sql.Open("pgx", "host="+f.dir+" user="+user+" dbname=postgres sslmode=disable")
+		db, err := sql.Open("pgx", f.URL(user))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +146,7 @@ INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,ena
 	}
 	state := func(id, want string) {
 		t.Helper()
-		got := f.admin("SELECT string_agg(d.state||d.attempts,' ') FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id WHERE e.event_key='" + id + "';")
+		got := f.Admin("SELECT string_agg(d.state||d.attempts,' ') FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id WHERE e.event_key='" + id + "';")
 		if got != want {
 			t.Errorf("%s: got %q, want %q", id, got, want)
 		}
@@ -157,17 +158,17 @@ INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,ena
 	once(normal, true)
 	state("one", "retry1")
 	once(normal, false) // not due yet
-	f.admin("UPDATE relay.delivery SET available_at=now() WHERE state='retry';")
+	f.Admin("UPDATE relay.delivery SET available_at=now() WHERE state='retry';")
 	once(normal, true)
 	state("one", "accepted2")
 
 	// Consent withdrawn while the worker already holds the lease.
 	publish("withdrawn")
 	once(worker(&hooked{Queue: queue, claimed: func() {
-		f.admin("UPDATE relay.subscription SET consent=false WHERE subscriber='main';")
+		f.Admin("UPDATE relay.subscription SET consent=false WHERE subscriber='main';")
 	}}, mainTarget, 20*time.Second), true)
 	state("withdrawn", "withdrawn1")
-	f.admin("UPDATE relay.subscription SET consent=true WHERE subscriber='main';")
+	f.Admin("UPDATE relay.subscription SET consent=true WHERE subscriber='main';")
 	once(normal, false)
 	if n := mainServer.count("withdrawn"); n != 0 {
 		t.Error("sent after withdrawal", n)
@@ -203,7 +204,7 @@ INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,ena
 			normal.Run(ctx, 100*time.Millisecond, func(err error) { t.Error(err) })
 		})
 	}
-	for ctx.Err() == nil && f.admin("SELECT count(*) FROM relay.delivery WHERE state IN ('pending','retry','leased');") != "0" {
+	for ctx.Err() == nil && f.Admin("SELECT count(*) FROM relay.delivery WHERE state IN ('pending','retry','leased');") != "0" {
 		time.Sleep(100 * time.Millisecond)
 	}
 	cancel()

@@ -158,10 +158,10 @@ def main():
         ready()
         assert int(sql("SHOW server_version_num;"))//10000==int(MAJOR)
         sql("""CREATE ROLE relay_owner NOLOGIN; CREATE ROLE relay_publisher NOLOGIN;
-CREATE ROLE relay_worker NOLOGIN; CREATE ROLE pub_a LOGIN; CREATE ROLE pub_b LOGIN;
+CREATE ROLE relay_worker NOLOGIN; CREATE ROLE relay_maintenance NOLOGIN; CREATE ROLE keeper LOGIN; CREATE ROLE pub_a LOGIN; CREATE ROLE pub_b LOGIN;
 CREATE ROLE denied LOGIN; CREATE ROLE worker_a LOGIN; CREATE ROLE worker_a2 LOGIN;
 CREATE ROLE worker_b LOGIN;
-GRANT relay_publisher TO pub_a,pub_b,denied;
+GRANT relay_publisher TO pub_a,pub_b,denied; GRANT relay_maintenance TO keeper;
 GRANT relay_worker TO worker_a,worker_a2,worker_b;
 GRANT CREATE ON DATABASE postgres TO relay_owner;""")
         sql("SET ROLE relay_owner;\n"+(ROOT/"storage/postgres/001-foundation.sql").read_text())
@@ -277,7 +277,10 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         sql("UPDATE relay.event SET accepted_at=clock_timestamp()-interval '2 days',expires_at=clock_timestamp()-interval '25 hours',purge_at=clock_timestamp()-interval '1 hour' WHERE id="+old+";")
         assert sql("SELECT relay.reap('a');","worker_a")=="1"
         assert sql("SELECT state FROM relay.delivery WHERE event_id="+old+";")=="expired"
-        assert sql("SET ROLE relay_owner; SELECT relay.purge_expired();")=="1"
+        sql("SELECT relay.purge_expired();","pub_a","42501")
+        for denied in ("SELECT * FROM relay.event;","SELECT relay.reap('a');","SELECT * FROM relay.publish('urn:example:source','x');"):
+            sql(denied,"keeper","42501")
+        assert sql("SELECT relay.purge_expired();","keeper")=="1"
         assert sql("SELECT count(*) FROM relay.delivery WHERE event_id="+old+";")=="0"
         print("PASS lease fencing, scope, retries, revocation, competing claims, reaping and retention",flush=True)
         committed=pub(payload("survives"))

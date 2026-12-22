@@ -1,10 +1,10 @@
 # Relay outbound delivery
 
-Document revision: rev.1 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:12:24+00:00
+Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:39:27+00:00
 
 ## Scope
 
-`outbound` is a worker library that sends claimed deliveries over HTTPS. `pgstore.Queue` connects it to the schema in [PERSISTENCE](PERSISTENCE.md), which decides who may receive what. There is no binary, configuration loader or deployment.
+`outbound` is a worker library that sends claimed deliveries over HTTPS. `pgstore.Queue` connects it to the schema in [PERSISTENCE](PERSISTENCE.md), which decides who may receive what. The program that runs it is described in [SERVER](SERVER.md).
 
 ## Request
 

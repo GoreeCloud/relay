@@ -1,6 +1,10 @@
 # Changelogs
 
-Document revision: rev.5 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:12:24+00:00
+Document revision: rev.6 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:39:27+00:00
+
+2026-12-22 — `relayd` server: strict configuration, secrets from protected files, reload without a restart, per-publisher rate limits, TLS, health probes, retention cleanup on a dedicated login, clean shutdown and a minimal container image. Workers now finish a delivery in progress when stopping instead of abandoning it. Schema gains a version number and the relay_maintenance role. No release or deployment.
+
+2026-12-22 — Correction: earlier documentation said grants fail closed after restoring to another cluster. A rebuilt cluster can assign the same login OIDs, so they may not, and a backup can also restore consent that was withdrawn later. `after-restore.sql` now turns everything off, with a tested restore procedure.
 
 2026-12-22 — Outbound HTTPS worker: signed requests, destination checks at connection time, no redirects or proxies, bounded retries with random spread. The attempt limit rose from 5 to 12, because five attempts ended after about 75 seconds and lost events during a short subscriber outage. No server binary, release or deployment.
 

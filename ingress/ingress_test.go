@@ -195,6 +195,26 @@ func TestStoreOutcomes(t *testing.T) {
 	}
 }
 
+func TestRateLimitAppliesAfterAuthentication(t *testing.T) {
+	asked, store := 0, &fake{}
+	h, err := New([]Publisher{{Name: "alpha", Source: source, Keys: [][]byte{keyA}, Acceptor: store,
+		Allow: func() bool { asked++; return asked == 1 }}}, Options{Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := do(h, request(t, "alpha", keyB, "one", now.Unix(), event("one", source))); w.Code != 401 || asked != 0 {
+		t.Error("unauthenticated request used the allowance", w.Code, asked)
+	}
+	for _, code := range []int{202, 429} {
+		if w := do(h, request(t, "alpha", keyA, "one", now.Unix(), event("one", source))); w.Code != code {
+			t.Error(w.Code, code)
+		}
+	}
+	if store.calls != 1 {
+		t.Error("limited request reached the store")
+	}
+}
+
 func TestOnePublisherCannotStarveAnother(t *testing.T) {
 	h, a, _ := setup(t, Options{MaxInFlight: 1})
 	entered, release := make(chan struct{}), make(chan struct{})

@@ -265,20 +265,21 @@ func TestContentIsNotRequestedOrSentWithoutPermission(t *testing.T) {
 }
 
 func TestSlowEndpointAndShutdown(t *testing.T) {
-	release, arrived := make(chan struct{}), make(chan struct{}, 2)
-	s, target := serve(t, func(http.ResponseWriter, *http.Request) { arrived <- struct{}{}; <-release })
-	defer close(release)
+	gate, arrived := make(chan struct{}), make(chan struct{}, 2)
+	release := sync.OnceFunc(func() { close(gate) })
+	s, target := serve(t, func(http.ResponseWriter, *http.Request) { arrived <- struct{}{}; <-gate })
+	defer release()
 	q := &queue{endpoint: s.URL, event: "one"}
 	start := time.Now()
 	if reason := run(t, t.Context(), q, target, Options{Timeout: 200 * time.Millisecond}); reason != "unreachable" || time.Since(start) > 3*time.Second {
 		t.Error(reason, time.Since(start))
 	}
 	<-arrived
-	// Cancelled mid-request: the result is still recorded with a live context.
+	// Stopped mid-request: the request finishes and its real result is recorded.
 	ctx, cancel := context.WithCancel(t.Context())
-	go func() { <-arrived; cancel() }()
+	go func() { <-arrived; cancel(); release() }()
 	q = &queue{endpoint: s.URL, event: "one", finish: func(ctx context.Context) error { return ctx.Err() }}
-	if run(t, ctx, q, target, Options{}); q.outcome != Retry {
+	if run(t, ctx, q, target, Options{}); q.outcome != Accepted {
 		t.Error(q.outcome)
 	}
 }

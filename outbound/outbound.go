@@ -154,16 +154,19 @@ func New(q Queue, targets map[string]Target, opts Options) (*Worker, error) {
 	return w, nil
 }
 
-// RunOnce handles at most one delivery and reports whether there was one.
+// RunOnce handles at most one delivery and reports whether there was one. Once a
+// delivery is claimed it is finished even if ctx ends, bounded by Timeout, because
+// abandoning a request in progress would cause a needless repeat.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	c, ok, err := w.queue.Claim(ctx, w.opts.Lease)
 	if err != nil || !ok {
 		return false, err
 	}
-	outcome, reason, wait := w.attempt(ctx, c)
+	work, done := context.WithTimeout(context.WithoutCancel(ctx), w.opts.Lease)
+	defer done()
+	outcome, reason, wait := w.attempt(work, c)
 	delay := w.delay(c.Attempt, wait)
 	w.opts.Observe(c.Subscriber, outcome, reason)
-	// Record the result even during shutdown; otherwise it would be sent again.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	return true, w.queue.Finish(finish, c, outcome, delay)

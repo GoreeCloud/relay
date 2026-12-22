@@ -58,3 +58,12 @@ jobs:
         env:
           GOTOOLCHAIN: local
           RELAY_E2E_IMAGE: ${{ matrix.image }}
+      - run: docker build -f server/Containerfile -t relayd:ci .
+      - working-directory: server
+        run: |
+          go vet ./...
+          go test -race -count=1 -v ./...
+        env:
+          GOTOOLCHAIN: local
+          RELAY_E2E_IMAGE: ${{ matrix.image }}
+          RELAY_E2E_SERVER_IMAGE: relayd:ci
