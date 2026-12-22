@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - run: |
           test -z "$(gofmt -l .)"
@@ -25,3 +25,25 @@ jobs:
           GOPROXY: 'off'
           GOSUMDB: 'off'
           GOTOOLCHAIN: local
+  postgres:
+    name: relay-postgres-${{ matrix.major }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: '16'
+            image: postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+          - major: '18'
+            image: postgres@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: docker pull "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+      - run: python3 tests/postgres/verify.py
+        env:
+          RELAY_POSTGRES_MAJOR: ${{ matrix.major }}
