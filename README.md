@@ -1,10 +1,10 @@
 # GoreeCloud Relay
 
-Document revision: rev.2 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T11:32:17+00:00
+Document revision: rev.3 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T11:38:22+00:00
 
 A self-hosted event transport project for reliable webhook and event delivery. Independent transport ownership; Mesh coordinates integrations, Notify owns user-facing notifications, and Open Sync owns application-state reconciliation. No private deployment defaults.
 
-**Development foundation only:** Go library for bounded structured event-envelope validation, HMAC v1 webhook signatures (raw decoded keys), key rotation and timestamp tolerance, and bounded retry-delay calculation; and a PostgreSQL schema for source-scoped durable acceptance, finite-retention deduplication and a leased outbox ([contract](docs/PERSISTENCE.md)). The two are not yet connected. No server, broker, client, live permissions, UI, or deployment. Signatures do not substitute for authorization, and deduplication lasts only as long as retention. Validation is a supported subset, not complete CloudEvents conformance. Do not expose this library directly as a service.
+**Development foundation only:** Go library for bounded structured event-envelope validation, HMAC v1 webhook signatures (raw decoded keys), key rotation and timestamp tolerance, and bounded retry-delay calculation; a PostgreSQL schema for source-scoped durable acceptance, finite-retention deduplication and a leased outbox ([contract](docs/PERSISTENCE.md)); and an HTTP handler that authenticates signed events and commits them to that schema ([contract and threat model](docs/INGRESS.md)). No server binary, outbound delivery, broker, client, live permissions, UI, or deployment. Signatures do not substitute for authorization, and deduplication lasts only as long as retention. Validation is a supported subset, not complete CloudEvents conformance. Do not expose this library directly as a service.
 
 ## Local verification
 Go 1.27; no external modules.
@@ -16,6 +16,11 @@ go test -race -cover ./...
 The storage contract test needs Docker and Python 3, and creates and removes one isolated container:
 ```sh
 RELAY_POSTGRES_MAJOR=16 python3 tests/postgres/verify.py
+```
+
+The end-to-end test is a separate module that downloads the pinned pgx driver. Set `RELAY_E2E_IMAGE` to one of the images in `tests/postgres/verify.py`; without it the test is skipped:
+```sh
+cd tests/e2e && go test -race -v ./...
 ```
 
 ## Standards and license
