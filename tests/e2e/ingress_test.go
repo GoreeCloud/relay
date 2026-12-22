@@ -51,7 +51,15 @@ func random(t *testing.T) []byte {
 	return b
 }
 
-func TestIngressToPostgres(t *testing.T) {
+// fixture is one disposable database with the schema loaded.
+type fixture struct {
+	dir, id string
+	ready   func()
+	admin   func(string) string
+}
+
+func database(t *testing.T) fixture {
+	t.Helper()
 	image := os.Getenv("RELAY_E2E_IMAGE")
 	if !strings.HasPrefix(image, "postgres@sha256:") {
 		t.Skip("set RELAY_E2E_IMAGE to a pinned postgres@sha256 image")
@@ -101,10 +109,16 @@ func TestIngressToPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin(`CREATE ROLE relay_owner NOLOGIN; CREATE ROLE relay_publisher NOLOGIN; CREATE ROLE relay_worker NOLOGIN;
-CREATE ROLE pub_a LOGIN; CREATE ROLE pub_b LOGIN; GRANT relay_publisher TO pub_a, pub_b;
-ALTER ROLE pub_a SET default_transaction_isolation = 'repeatable read';
 GRANT CREATE ON DATABASE postgres TO relay_owner;`)
 	admin("SET ROLE relay_owner;\n" + string(schema))
+	return fixture{dir, id, ready, admin}
+}
+
+func TestIngressToPostgres(t *testing.T) {
+	f := database(t)
+	dir, id, ready, admin := f.dir, f.id, f.ready, f.admin
+	admin(`CREATE ROLE pub_a LOGIN; CREATE ROLE pub_b LOGIN; GRANT relay_publisher TO pub_a, pub_b;
+ALTER ROLE pub_a SET default_transaction_isolation = 'repeatable read';`)
 	admin(`INSERT INTO relay.source_policy VALUES ('a','` + source + `',300,5),('b','` + source + `',300,5);
 INSERT INTO relay.publisher_grant VALUES ('pub_a','` + source + `','a',true),('pub_b','` + source + `','b',true);
 INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent)

@@ -181,8 +181,8 @@ CREATE TABLE relay.delivery (
  subscription_id bigint NOT NULL REFERENCES relay.subscription(id) ON DELETE CASCADE,
  revision bigint NOT NULL,
  state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','leased','retry','accepted','failed','expired','withdrawn')),
- generation bigint NOT NULL DEFAULT 0 CHECK (generation BETWEEN 0 AND 5),
- attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+ generation bigint NOT NULL DEFAULT 0 CHECK (generation BETWEEN 0 AND 12),
+ attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 12),
  available_at timestamptz NOT NULL,
  worker name,
  lease_until timestamptz,
@@ -292,7 +292,7 @@ BEGIN
  ts:=clock_timestamp();
  SELECT d.id,e.expires_at,s.subscriber INTO chosen,deadline,who
  FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id JOIN relay.subscription s ON s.id=d.subscription_id
- WHERE e.tenant=p_tenant AND s.tenant=p_tenant AND e.expires_at>ts AND d.attempts<5
+ WHERE e.tenant=p_tenant AND s.tenant=p_tenant AND e.expires_at>ts AND d.attempts<12
  AND s.enabled AND s.consent AND s.revision=d.revision
  AND ((d.state IN ('pending','retry') AND d.available_at<=ts) OR (d.state='leased' AND d.lease_until<=ts))
  AND (SELECT count(*) FROM relay.delivery l WHERE l.subscription_id=s.id AND l.state='leased' AND l.lease_until>ts)<s.max_in_flight
@@ -350,7 +350,7 @@ BEGIN
   RAISE EXCEPTION 'claim denied' USING ERRCODE='42501';
  END IF;
  next_state:=CASE WHEN p_outcome='accepted' THEN 'accepted' WHEN p_outcome='rejected' THEN 'failed'
-  WHEN NOT permitted THEN 'withdrawn' WHEN d.attempts>=5 THEN 'failed'
+  WHEN NOT permitted THEN 'withdrawn' WHEN d.attempts>=12 THEN 'failed'
   WHEN ts+make_interval(secs=>p_retry_seconds)>=deadline THEN 'expired' ELSE 'retry' END;
  UPDATE relay.delivery q SET state=next_state,worker=NULL,lease_until=NULL,
  available_at=ts+make_interval(secs=>p_retry_seconds) WHERE q.id=p_delivery;
@@ -369,7 +369,7 @@ BEGIN
                   WHEN e.expires_at<=ts THEN 'expired' ELSE 'failed' END AS outcome
  FROM relay.delivery d JOIN relay.event e ON e.id=d.event_id JOIN relay.subscription s ON s.id=d.subscription_id
  WHERE e.tenant=p_tenant AND (d.state IN ('pending','retry') OR (d.state='leased' AND d.lease_until<=ts)) AND
- (e.expires_at<=ts OR d.attempts>=5 OR NOT (s.enabled AND s.consent AND s.revision=d.revision))
+ (e.expires_at<=ts OR d.attempts>=12 OR NOT (s.enabled AND s.consent AND s.revision=d.revision))
  ORDER BY d.id LIMIT 100 FOR UPDATE OF d SKIP LOCKED)
  UPDATE relay.delivery d SET state=picked.outcome,worker=NULL,lease_until=NULL FROM picked WHERE d.id=picked.id;
  GET DIAGNOSTICS n=ROW_COUNT; RETURN n;
