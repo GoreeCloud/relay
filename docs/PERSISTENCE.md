@@ -1,9 +1,9 @@
 # Relay PostgreSQL development persistence
 
-Document revision: rev.3 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:06:32+00:00
+Document revision: rev.4 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:12:24+00:00
 
 ## Ownership and scope
-Original SQL, not a Notify schema fork. Mesh orchestrates; Relay owns event transport; Notify owns recipient-specific delivery; Open Sync owns state reconciliation. This development slice implements event acceptance, subscriptions and one delivery record per event and subscription, not webhook I/O, live Identity authorization, encrypted application payloads or a production migration.
+Original SQL, not a Notify schema fork. Mesh orchestrates; Relay owns event transport; Notify owns recipient-specific delivery; Open Sync owns state reconciliation. This development slice implements event acceptance, subscriptions and one delivery record per event and subscription, not webhook I/O (see [INGRESS](INGRESS.md) and [OUTBOUND](OUTBOUND.md)), live Identity authorization, encrypted application payloads or a production migration.
 
 ## Contract
 A separately provisioned non-login migration owner creates the schema and owns functions. Non-login capability groups relay_publisher and relay_worker receive only explicit function EXECUTE and schema USAGE; distinct login roles and enabled grant rows determine source/tenant scope via session_user. No public schema access. Do not use shared pool logins to impersonate users: the live Identity adapter and trusted mapping are unimplemented. Use parameterized calls, not user-built SQL. Grant changes are serialized against admitted work with row locks; source-policy row locks serialize quota and acceptance. Scope is not inferred from caller-supplied JSON. No credentials in source.
@@ -43,7 +43,7 @@ These rules follow Notify's consent model and GoreeShield's revision model, so a
 | 3 | `finish(tenant, delivery, generation, outcome, retry)` | `accepted`, `retry` (1–3600 seconds) or `rejected`. A retry after withdrawal becomes `withdrawn`. |
 | Periodic | `reap(tenant)` | Closes up to 100 expired, exhausted or withdrawn deliveries. |
 
-At most five attempts. Leases last 1–300 seconds and never outlive the event. `accepted` means the destination acknowledged receipt, not that it processed the event. `max_in_flight` (default 4) stops one slow subscriber from holding every worker; concurrent claims may briefly exceed it. A crash after sending and before finishing causes a repeat, so delivery is at least once and receivers must deduplicate by event ID.
+At most twelve attempts. Leases last 1–300 seconds and never outlive the event. `accepted` means the destination acknowledged receipt, not that it processed the event. `max_in_flight` (default 4) stops one slow subscriber from holding every worker; concurrent claims may briefly exceed it. A crash after sending and before finishing causes a repeat, so delivery is at least once and receivers must deduplicate by event ID.
 
 A worker that keeps a transaction open after `prepare` delays a withdrawal of that subscription. Commit before sending.
 

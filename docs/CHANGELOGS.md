@@ -1,6 +1,8 @@
 # Changelogs
 
-Document revision: rev.4 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:06:32+00:00
+Document revision: rev.5 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:12:24+00:00
+
+2026-12-22 — Outbound HTTPS worker: signed requests, destination checks at connection time, no redirects or proxies, bounded retries with random spread. The attempt limit rose from 5 to 12, because five attempts ended after about 75 seconds and lost events during a short subscriber outage. No server binary, release or deployment.
 
 2026-12-22 — Subscriptions with fan-out, replacing the single outbox row per event. Delivery requires both operator enablement and recorded consent; withdrawal stops waiting and leased deliveries. Workers now claim without content and call prepare before sending. Grants are pinned to a login's OID. The worker functions are incompatible with the previous development schema, which was never deployed.
 

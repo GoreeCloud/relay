@@ -104,11 +104,11 @@ def fanout():
         w.communicate("COMMIT;\n",timeout=20); assert waiting.result()==""
     assert finish(a,tenant=t,outcome="retry")=="withdrawn"
     change("every","consent=true")
-    # Five attempts, then failed.
+    # Twelve attempts, then failed.
     send("five"); change("typed","enabled=false")
-    for n in range(1,6):
+    for n in range(1,13):
         a=take(); assert a.split("|")[2:]==[str(n),"every","five"],a
-        assert finish(a,tenant=t,outcome="retry")==("retry" if n<5 else "failed")
+        assert finish(a,tenant=t,outcome="retry")==("retry" if n<12 else "failed")
         sql("UPDATE relay.delivery SET available_at=clock_timestamp() WHERE state='retry';")
     finish(a,tenant=t,outcome="done",error="22023")
     for user in ("pub_a","worker_a"):
@@ -270,7 +270,7 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         assert finish(c)=="accepted"; assert finish(d,"worker_a2")=="accepted"
         # Recover an exhausted lease and expire/purge an old record.
         ex=pub(payload("exhausted")).split("|")[0]
-        sql("UPDATE relay.delivery SET state='leased',attempts=5,generation=5,worker='worker_a',lease_until=clock_timestamp()-interval '1 second' WHERE event_id="+ex+";")
+        sql("UPDATE relay.delivery SET state='leased',attempts=12,generation=12,worker='worker_a',lease_until=clock_timestamp()-interval '1 second' WHERE event_id="+ex+";")
         assert sql("SELECT relay.reap('a');","worker_a")=="1"
         assert sql("SELECT state FROM relay.delivery WHERE event_id="+ex+";")=="failed"
         old=pub(payload("old")).split("|")[0]
