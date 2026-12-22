@@ -47,3 +47,14 @@ jobs:
       - run: python3 tests/postgres/verify.py
         env:
           RELAY_POSTGRES_MAJOR: ${{ matrix.major }}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - working-directory: tests/e2e
+        run: |
+          go vet ./...
+          go test -race -count=1 -v ./...
+        env:
+          GOTOOLCHAIN: local
+          RELAY_E2E_IMAGE: ${{ matrix.image }}
