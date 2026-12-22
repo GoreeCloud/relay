@@ -57,7 +57,7 @@ func (q *queue) Prepare(context.Context, Claim) (Content, bool, error) {
 	if remain == 0 {
 		remain = time.Minute
 	}
-	return Content{EventID: q.event, Endpoint: q.endpoint, Body: []byte(`{"n":1}`), Remaining: remain}, !q.denied, nil
+	return Content{Source: "urn:example:source", EventID: q.event, Endpoint: q.endpoint, Body: []byte(`{"n":1}`), Remaining: remain}, !q.denied, nil
 }
 func (q *queue) Finish(ctx context.Context, _ Claim, o Outcome, retry time.Duration) error {
 	q.mu.Lock()
@@ -115,6 +115,9 @@ func TestSendsExactSignedRequest(t *testing.T) {
 			if err := relay.Verify([][]byte{key}, r.Header.Get("Webhook-Id"), ts, body, r.Header.Get("Webhook-Signature"), time.Now(), time.Minute); err != nil {
 				got = err
 			}
+		}
+		if r.Header.Get("Webhook-Id") != MessageID("urn:example:source", "one") {
+			got = errors.New("unexpected message ID")
 		}
 		if r.Method != "POST" || r.URL.Path != "/hook" || r.Header.Get("Content-Type") != "application/cloudevents+json" || string(body) != `{"n":1}` {
 			got = errors.New("unexpected request")
@@ -207,6 +210,17 @@ func TestProxyEnvironmentIsIgnored(t *testing.T) {
 	}
 }
 
+func TestMessageIDCoversSourceAndEvent(t *testing.T) {
+	seen := map[string]bool{}
+	for _, p := range [][2]string{{"urn:a", "1"}, {"urn:b", "1"}, {"urn:a", "2"}, {"urn:a1", ""}, {"urn:", "a1"}, {"urn:a", "has.dot"}} {
+		id := MessageID(p[0], p[1])
+		if seen[id] || len(id) != 44 || strings.Contains(id, ".") || id != MessageID(p[0], p[1]) {
+			t.Error(p, id)
+		}
+		seen[id] = true
+	}
+}
+
 func TestAddressPolicy(t *testing.T) {
 	for _, a := range []string{"0.0.0.0", "10.1.2.3", "100.64.0.1", "100.127.255.255", "127.0.0.1", "169.254.169.254", "172.31.0.1",
 		"192.0.0.8", "192.168.0.1", "198.19.0.1", "203.0.113.9", "224.0.0.1", "255.255.255.255", "::", "::1", "::ffff:10.0.0.1",
@@ -254,10 +268,6 @@ func TestContentIsNotRequestedOrSentWithoutPermission(t *testing.T) {
 	q = &queue{endpoint: s.URL, event: "one", remain: 50 * time.Millisecond}
 	if reason := run(t, t.Context(), q, target, Options{}); reason != "lease_too_short" {
 		t.Error(reason)
-	}
-	q = &queue{endpoint: s.URL, event: "has.dot"}
-	if reason := run(t, t.Context(), q, target, Options{}); q.outcome != Rejected || reason != "unsignable" {
-		t.Error(q.outcome, reason)
 	}
 	if hits != 0 {
 		t.Error("something was sent")

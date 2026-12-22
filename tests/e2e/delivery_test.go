@@ -32,15 +32,15 @@ type receiver struct {
 func (v *receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	ts, _ := strconv.ParseInt(r.Header.Get("Webhook-Timestamp"), 10, 64)
-	id := r.Header.Get("Webhook-Id")
+	message := r.Header.Get("Webhook-Id")
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	event, err := relay.ValidateEvent(body)
-	if err != nil || event.ID != id ||
-		relay.Verify([][]byte{v.key}, id, ts, body, r.Header.Get("Webhook-Signature"), time.Now(), time.Minute) != nil {
+	if err != nil || message != outbound.MessageID(event.Source, event.ID) ||
+		relay.Verify([][]byte{v.key}, message, ts, body, r.Header.Get("Webhook-Signature"), time.Now(), time.Minute) != nil {
 		v.bad++
 	}
-	v.got[id]++
+	v.got[event.ID]++
 	code := http.StatusNoContent
 	if len(v.status) > 0 {
 		code, v.status = v.status[0], v.status[1:]

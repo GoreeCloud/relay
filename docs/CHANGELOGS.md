@@ -1,6 +1,10 @@
 # Changelogs
 
-Document revision: rev.6 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T12:39:27+00:00
+Document revision: rev.7 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T18:01:24+00:00
+
+2026-12-22 — Fixes from the first staging trial. Claiming a delivery read every delivery of a subscription, so it slowed with history and hit the statement timeout at 3600 events; it now reads only the oldest due one, with a regression test. The per-source limit rose from 1000 to 100000 retained events, because retention of at least 24 hours made 1000 about one day's events. Outbound `Webhook-Id` now covers source and event ID, because receivers deduplicating by event ID alone would lose events when two sources used the same one. Schema version is 2.
+
+2026-12-22 — Private staging kit in `tests/staging`, with a repeatable trial.
 
 2026-12-22 — `relayd` server: strict configuration, secrets from protected files, reload without a restart, per-publisher rate limits, TLS, health probes, retention cleanup on a dedicated login, clean shutdown and a minimal container image. Workers now finish a delivery in progress when stopping instead of abandoning it. Schema gains a version number and the relay_maintenance role. No release or deployment.
 

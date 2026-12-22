@@ -55,6 +55,35 @@ def finish(row,user="worker_a",tenant="a",outcome="accepted",retry=1,error=None)
 def subscribe(name,source,tenant,types="{*}",enabled=True,consent=True,error=None,endpoint=None):
     return sql(f"""INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent)
  VALUES('{tenant}','{source}','{name}','{types}','{endpoint or 'https://'+name+'.example/hook'}',{enabled},{consent});""",error=error)
+def blocks(query,user):
+    """Database pages touched by one call, including inside functions."""
+    plan=json.loads(sql("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+query,user))[0]["Plan"]
+    return plan["Shared Hit Blocks"]+plan["Shared Read Blocks"]
+def scaling():
+    """Claim and publish must not slow down with history or backlog."""
+    src,t="urn:example:big","g"
+    sql(f"""INSERT INTO relay.source_policy VALUES('{t}','{src}',3600,100000);
+INSERT INTO relay.publisher_grant VALUES('pub_a','{src}','{t}',true); INSERT INTO relay.worker_grant VALUES('worker_a','{t}',true);""")
+    for n in range(4): subscribe("s"+str(n),src,t)
+    def measure():
+        cost=[]
+        for n in range(3):
+            body=payload(uuid.uuid4().hex,src).hex()
+            cost.append((blocks(f"SELECT * FROM relay.publish('{src}',decode('{body}','hex'));","pub_a"),blocks(f"SELECT * FROM relay.claim('{t}',300);","worker_a")))
+        return min(c[0] for c in cost),min(c[1] for c in cost)
+    small=measure()
+    sql(f"""INSERT INTO relay.event(tenant,source,event_key,event_type,body,accepted_at,expires_at,purge_at)
+ SELECT '{t}','{src}','h'||n,'x','x',now(),now()+interval '1 hour',now()+interval '25 hours' FROM generate_series(1,20000) n;
+UPDATE relay.source_policy SET retained=retained+20000 WHERE source='{src}';
+INSERT INTO relay.delivery(event_id,subscription_id,revision,available_at,state)
+ SELECT e.id,s.id,1,now(),CASE WHEN e.id%4=0 THEN 'pending' ELSE 'accepted' END FROM relay.event e,relay.subscription s WHERE e.source='{src}' AND e.event_key LIKE 'h%' AND s.source='{src}';""")
+    large=measure()
+    assert large[0]<small[0]+60 and large[1]<small[1]+120,("cost grows with history",small,large)
+    # The maintained count equals the real one after publishing and deleting.
+    sql(f"DELETE FROM relay.event WHERE source='{src}' AND event_key LIKE 'h1%';")
+    assert sql(f"SELECT p.retained=(SELECT count(*) FROM relay.event e WHERE e.source=p.source) FROM relay.source_policy p WHERE p.source='{src}';")=="t"
+    sql(f"DELETE FROM relay.event WHERE source='{src}';")
+    print("PASS cost independent of 20000 retained events; pages (publish, claim)",small,large,flush=True)
 def fanout():
     """Subscriptions, consent and withdrawal, in a tenant of its own."""
     src,t="urn:example:fan","f"
@@ -104,6 +133,7 @@ def fanout():
         w.communicate("COMMIT;\n",timeout=20); assert waiting.result()==""
     assert finish(a,tenant=t,outcome="retry")=="withdrawn"
     change("every","consent=true")
+    scaling()
     # Twelve attempts, then failed.
     send("five"); change("typed","enabled=false")
     for n in range(1,13):
@@ -235,6 +265,7 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         winner,out=publish_after_snapshot("READ COMMITTED",payload("fill0",race),payload("fill0",race),race)
         assert winner.endswith("|t") and out.strip()==winner,(winner,out)
         sql("DELETE FROM relay.event WHERE source='"+race+"';")
+        assert sql("SELECT bool_and(p.retained=(SELECT count(*) FROM relay.event e WHERE e.tenant=p.tenant AND e.source=p.source)) FROM relay.source_policy p;")=="t"
         print("PASS concurrent duplicate, quota race, stale snapshot refusal and transaction rollback",flush=True)
         fanout()
         print("PASS fan-out, consent, withdrawal ordering, in-flight limit, decision record and recreated logins",flush=True)

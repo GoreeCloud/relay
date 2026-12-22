@@ -1,6 +1,6 @@
 # Relay PostgreSQL development persistence
 
-Document revision: rev.5 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T12:39:27+00:00
+Document revision: rev.6 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T18:01:24+00:00
 
 ## Ownership and scope
 Original SQL, not a Notify schema fork. Mesh orchestrates; Relay owns event transport; Notify owns recipient-specific delivery; Open Sync owns state reconciliation. This development slice implements event acceptance, subscriptions and one delivery record per event and subscription, not webhook I/O (see [INGRESS](INGRESS.md) and [OUTBOUND](OUTBOUND.md)), live Identity authorization, encrypted application payloads or a production migration.
@@ -16,7 +16,7 @@ A separately provisioned non-login migration owner creates the schema and owns f
 
 **SQLSTATE contract for publish.** 42501 denied, 22023 invalid event, 23505 identity conflict, 54000 quota exhausted, 25001 wrong isolation level.
 
-publish(source, raw bytes): validates bounded structured JSON subset (64 KiB, at most 64 top-level fields, depth 32); exact raw bytes retained for source+ID idempotency within the granted tenant. Matching duplicate returns existing ID; different bytes conflict, even semantically equivalent JSON. The event and its deliveries insert atomically. Per-source 1–1000 retained events; TTL 60–86400 seconds; retention for idempotency extends 24 hours beyond expiry. The bounded purge is an explicit operation for a dedicated relay_maintenance login that can read nothing; the server runs it once a minute. Once purged, a previously used ID may be accepted again; retention is finite, not permanent replay protection. Future authenticated webhook ingress must verify HMAC before calling publish; no signature verification at SQL boundary. Text attributes are bounded in bytes to match the Go validator, reject control characters and surrounding whitespace, and an optional time must be a valid RFC 3339 timestamp. The two validators are close but not identical (for example URI syntax is checked only in Go), so ingress must run both. SQL validates a subset, not full CloudEvents compliance.
+publish(source, raw bytes): validates bounded structured JSON subset (64 KiB, at most 64 top-level fields, depth 32); exact raw bytes retained for source+ID idempotency within the granted tenant. Matching duplicate returns existing ID; different bytes conflict, even semantically equivalent JSON. The event and its deliveries insert atomically. Per-source 1–100000 retained events, counted exactly in the policy row; TTL 60–86400 seconds; retention for idempotency extends 24 hours beyond expiry. The bounded purge is an explicit operation for a dedicated relay_maintenance login that can read nothing; the server runs it once a minute. Once purged, a previously used ID may be accepted again; retention is finite, not permanent replay protection. Future authenticated webhook ingress must verify HMAC before calling publish; no signature verification at SQL boundary. Text attributes are bounded in bytes to match the Go validator, reject control characters and surrounding whitespace, and an optional time must be a valid RFC 3339 timestamp. The two validators are close but not identical (for example URI syntax is checked only in Go), so ingress must run both. SQL validates a subset, not full CloudEvents compliance.
 
 ## Subscriptions and consent
 A subscription names one subscriber, one source, the exact event types wanted (or `*`) and one https destination. At most 64 per source. Two switches must both be on, and both default to off:
@@ -43,7 +43,7 @@ These rules follow Notify's consent model and GoreeShield's revision model, so a
 | 3 | `finish(tenant, delivery, generation, outcome, retry)` | `accepted`, `retry` (1–3600 seconds) or `rejected`. A retry after withdrawal becomes `withdrawn`. |
 | Periodic | `reap(tenant)` | Closes up to 100 expired, exhausted or withdrawn deliveries. |
 
-At most twelve attempts. Leases last 1–300 seconds and never outlive the event. `accepted` means the destination acknowledged receipt, not that it processed the event. `max_in_flight` (default 4) stops one slow subscriber from holding every worker; concurrent claims may briefly exceed it. A crash after sending and before finishing causes a repeat, so delivery is at least once and receivers must deduplicate by event ID.
+At most twelve attempts. Leases last 1–300 seconds and never outlive the event. `accepted` means the destination acknowledged receipt, not that it processed the event. `max_in_flight` (default 4) stops one slow subscriber from holding every worker; concurrent claims may briefly exceed it. The cost of a claim depends on the number of subscriptions, not on the backlog or on finished deliveries in retention. A crash after sending and before finishing causes a repeat, so delivery is at least once and receivers must deduplicate, by `Webhook-Id` or by source and event ID together.
 
 A worker that keeps a transaction open after `prepare` delays a withdrawal of that subscription. Commit before sending.
 
