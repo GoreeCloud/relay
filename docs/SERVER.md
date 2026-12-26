@@ -107,4 +107,4 @@ Events accepted after the backup are lost unless senders resend them. Events alr
 
 ## Not covered yet
 
-A real GoreeCloud Identity, high availability, metrics, load limits, and connections to GoreeShield, Wardveil or Mesh.
+A connection to a live GoreeCloud Identity, high availability, metrics, load limits, and connections to GoreeShield, Wardveil or Mesh.

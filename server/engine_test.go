@@ -79,7 +79,7 @@ func startEngine(t *testing.T, dir string) *engine {
 	e.id = pgtest.Docker(t, "", "run", "-d", "--pull=never", "--label", "org.goreecloud.fixture=relay", "--user", strconv.Itoa(os.Getuid())+":0",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "1500m", "--cpus", "2", "--pids-limit", "512",
 		"-p", "127.0.0.1::8443", "--env-file", filepath.Join(files, "env"), "-v", files+":/tls:ro", image, "start-dev", "--db=dev-mem",
-		"--http-enabled=false", "--https-certificate-file=/tls/tls.crt", "--https-certificate-key-file=/tls/tls.key")
+		"--http-enabled=false", "--http-host=0.0.0.0", "--https-certificate-file=/tls/tls.crt", "--https-certificate-key-file=/tls/tls.key")
 	t.Cleanup(func() { pgtest.Docker(t, "", "rm", "-f", "-v", e.id) })
 	_, port, _ := strings.Cut(pgtest.Docker(t, "", "port", e.id, "8443/tcp"), ":")
 	e.base = "https://localhost:" + port

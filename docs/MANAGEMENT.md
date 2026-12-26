@@ -6,7 +6,7 @@ Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edi
 
 Operators arrange connections. Only the person concerned can agree to one. The two have separate database logins, separate functions and separate HTTP APIs.
 
-`relayd` can run both, each on its own address. Both are off unless configured, and people sign in with GoreeCloud Identity. **Development only:** tested with a stand-in for Identity, not with a real one. There is no consent screen.
+`relayd` can run both, each on its own address. Both are off unless configured, and people sign in with GoreeCloud Identity. **Development only:** tested with disposable copies of Identity's engine; no real Identity is connected. There is no consent screen.
 
 ## Rules
 
