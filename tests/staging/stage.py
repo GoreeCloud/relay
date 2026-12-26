@@ -95,6 +95,19 @@ VALUES ('staging','{source(n)}','receiver','staging-person','{{staging.synthetic
             self.sql("INSERT INTO relay.worker_grant VALUES ('work','staging',true);")
         self.compose("up", "-d", "--wait", "--pull", "never")
 
+    def upgrade(self, image):
+        """Take a version 2 trial to version 3, as docs/MANAGEMENT.md describes. Keeps the data."""
+        self.compose("stop", "relay")
+        backup = self.compose("exec", "-T", "database", "sh", "-c", 'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -U postgres -d relay -n relay')
+        self.write(self.private / f"before-upgrade-{int(time.time())}.sql", backup)
+        for role in ("relay_operator", "relay_consent"):
+            if self.sql(f"SELECT count(*) FROM pg_roles WHERE rolname='{role}';") == "0":
+                self.sql(f"CREATE ROLE {role} NOLOGIN;")
+        self.sql("SET ROLE relay_owner;\n" + (ROOT / "storage/postgres/002-consent-management.sql").read_text())
+        (self.dir / ".env").write_text(f"RELAY_IMAGE={image}\nRELAY_USER={os.getuid()}:{os.getgid()}\n")
+        self.compose("up", "-d", "--wait", "--pull", "never")
+        self.sql("UPDATE relay.subscription SET subject='staging-person'; UPDATE relay.subscription SET consent=true;")
+
     def send(self, name, prefix, n, parallel=1, every="0s"):
         return json.loads(self.compose("run", "--rm", "-T", "--no-deps", "sender", "send", "-url", "http://relay:8080", "-publisher", name,
                                        "-source", source(name), "-key", f"/keys/{name}.key", "-prefix", prefix, "-n", str(n),
@@ -133,14 +146,16 @@ VALUES ('staging','{source(n)}','receiver','staging-person','{{staging.synthetic
 if __name__ == "__main__":
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("directory")
-    a.add_argument("action", choices=("init", "up", "status", "down"))
-    a.add_argument("--image", help="init: a relayd image already present on this host")
+    a.add_argument("action", choices=("init", "up", "upgrade", "status", "down"))
+    a.add_argument("--image", help="init, upgrade: a relayd image already present on this host")
     a.add_argument("--go", default="go")
     o = a.parse_args()
     stage = Stage(o.directory)
+    if o.action in ("init", "upgrade") and not o.image:
+        a.error(o.action + " needs --image")
     if o.action == "init":
-        if not o.image:
-            a.error("init needs --image")
         stage.init(o.image, o.go)
+    elif o.action == "upgrade":
+        stage.upgrade(o.image)
     else:
         getattr(stage, o.action)()

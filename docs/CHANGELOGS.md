@@ -1,6 +1,8 @@
 # Changelogs
 
-Document revision: rev.7 | Edition: 0.1.0 (planning) | Last edited: 2026-12-22T18:01:24+00:00
+Document revision: rev.8 | Edition: 0.1.0 (planning) | Last edited: 2026-12-26T16:49:16+00:00
+
+2026-12-26 — Subscription management and consent (schema version 3): each connection names the person whose consent it needs; separate operator and consent roles, functions and HTTP APIs; consent tied to the revision the person saw and withdrawn when the person, destination or event types change; one year of history. First numbered schema upgrade, with a tested way back. The upgrade withdraws existing consent, because version 2 did not record whose it was. PostgreSQL test images updated to current builds. Not in the server yet; no release or deployment.
 
 2026-12-22 — Fixes from the first staging trial. Claiming a delivery read every delivery of a subscription, so it slowed with history and hit the statement timeout at 3600 events; it now reads only the oldest due one, with a regression test. The per-source limit rose from 1000 to 100000 retained events, because retention of at least 24 hours made 1000 about one day's events. Outbound `Webhook-Id` now covers source and event ID, because receivers deduplicating by event ID alone would lose events when two sources used the same one. Schema version is 2.
 

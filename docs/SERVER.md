@@ -1,6 +1,6 @@
 # Relay server
 
-Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T18:01:24+00:00
+Document revision: rev.3 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-26T16:49:16+00:00
 
 `relayd` runs event ingress, outbound delivery and retention cleanup in one process. It is development software: tested in disposable containers, not deployed or released. It is a separate Go module in `server/`, so the library stays free of third-party dependencies.
 
@@ -67,6 +67,10 @@ The image contains the program, public certificate roots and the license; there 
 
 The server bounds request size, time and number, and limits each publisher after authentication. It does not limit unauthenticated clients by address. Do that at the proxy or firewall, or a client holding many slow connections can keep the listener busy.
 
+## Schema versions
+
+Files in `storage/postgres` are numbered. A new installation runs them in order. An existing one runs only those it lacks, with Relay stopped and after a backup; each checks the version it starts from. The current version is 3. Its upgrade and way back are in [MANAGEMENT](MANAGEMENT.md).
+
 ## Backup and restore
 
 An event is kept for its time to live plus 24 hours. Set `max_events` for each source to at least the number it sends in that period, or it will be refused with `quota_exhausted`.
@@ -78,7 +82,7 @@ Back up the `relay` schema with `pg_dump -n relay` or as part of the whole datab
 1. Keep every Relay program stopped.
 2. Create the roles and logins, then restore the dump.
 3. As the schema owner, run `storage/postgres/after-restore.sql`. It turns off every grant and subscription and closes all waiting deliveries.
-4. Compare consent and access with what changed after the backup. If that is not known, set `consent=false` and ask again.
+4. Compare consent and access with what changed after the backup. If that is not known, withdraw all consent and ask again.
 5. Delete and insert the grants you approve, then enable the subscriptions you approve.
 6. Start Relay.
 
@@ -88,4 +92,4 @@ Events accepted after the backup are lost unless senders resend them. Events alr
 
 ## Not covered yet
 
-Schema migration between versions (the current version is 2; staging was recreated rather than migrated), high availability, metrics, load limits, and connections to GoreeCloud Identity, GoreeShield, Wardveil or Mesh.
+The management APIs in [MANAGEMENT](MANAGEMENT.md), high availability, metrics, load limits, and connections to GoreeCloud Identity, GoreeShield, Wardveil or Mesh.
