@@ -67,3 +67,26 @@ jobs:
           GOTOOLCHAIN: local
           RELAY_E2E_IMAGE: ${{ matrix.image }}
           RELAY_E2E_SERVER_IMAGE: relayd:ci
+  identity:
+    name: relay-identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # The engine behind GoreeCloud Identity, version 26.8.4.
+      RELAY_E2E_IDENTITY_IMAGE: quay.io/keycloak/keycloak@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
+      RELAY_E2E_IMAGE: postgres@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: |
+          docker pull "$RELAY_E2E_IDENTITY_IMAGE"
+          docker pull "$RELAY_E2E_IMAGE"
+      - working-directory: server
+        run: go test -race -count=1 -v -run TestWithTheIdentityEngine .
+        env:
+          GOTOOLCHAIN: local
