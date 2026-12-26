@@ -27,5 +27,31 @@
       }
     }
   ],
-  "maintenance": { "database_url_file": "secrets/maintenance.db" }
+  "maintenance": { "database_url_file": "secrets/maintenance.db" },
+  "operator_api": {
+    "listen": "127.0.0.1:8082",
+    "identity": {
+      "issuer": "https://identity.example/realms/family",
+      "key_file": "secrets/relayadmin-api.key",
+      "apps": ["example-console"]
+    },
+    "operators": [
+      {
+        "name": "example-operator",
+        "subject": "00000000-0000-0000-0000-000000000000",
+        "tenant": "family",
+        "database_url_file": "secrets/operator-example.db"
+      }
+    ]
+  },
+  "consent_api": {
+    "listen": ":8083",
+    "identity": {
+      "issuer": "https://identity.example/realms/family",
+      "key_file": "secrets/relay-api.key",
+      "apps": ["example-privacy-app"]
+    },
+    "tenant": "family",
+    "database_url_file": "secrets/consent.db"
+  }
 }

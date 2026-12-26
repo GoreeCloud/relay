@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -50,8 +51,28 @@ type config struct {
 	Maintenance *struct {
 		DatabaseURLFile string `json:"database_url_file"`
 	} `json:"maintenance"`
+	// The management APIs are off unless configured. Each has its own listener.
+	OperatorAPI *struct {
+		Listen    string           `json:"listen"`
+		Identity  identityConfig   `json:"identity"`
+		Operators []operatorConfig `json:"operators"`
+	} `json:"operator_api"`
+	ConsentAPI *struct {
+		Listen          string         `json:"listen"`
+		Identity        identityConfig `json:"identity"`
+		Tenant          string         `json:"tenant"`
+		DatabaseURLFile string         `json:"database_url_file"`
+	} `json:"consent_api"`
 
 	dir string
+}
+
+// operatorConfig names one person who may manage one tenant's connections.
+type operatorConfig struct {
+	Name            string `json:"name"`    // for the log
+	Subject         string `json:"subject"` // their identifier (sub) at the issuer
+	Tenant          string `json:"tenant"`
+	DatabaseURLFile string `json:"database_url_file"`
 }
 
 type subscriberConfig struct {
@@ -110,7 +131,64 @@ func loadConfig(path string) (*config, error) {
 		}
 		seen[t.Name] = true
 	}
+	management := c.listeners()
+	for _, address := range management[1:] {
+		if address != "" && c.TLS == nil && !c.BehindTLSProxy && !loopback(address) {
+			return nil, errors.New("configuration: a non-loopback management listener needs tls or behind_tls_proxy")
+		}
+	}
+	if a := c.OperatorAPI; a != nil {
+		names := map[string]bool{}
+		for _, o := range a.Operators {
+			if o.Name == "" || !person(o.Subject) || !seen[o.Tenant] || names["n"+o.Name] || names["s"+o.Subject] {
+				return nil, errors.New("configuration: each operator needs a unique name, a unique subject and a configured tenant")
+			}
+			names["n"+o.Name], names["s"+o.Subject] = true, true
+		}
+		if a.Listen == "" || len(a.Operators) == 0 {
+			return nil, errors.New("configuration: operator_api needs listen and at least one operator")
+		}
+	}
+	if a := c.ConsentAPI; a != nil && (a.Listen == "" || !seen[a.Tenant]) {
+		return nil, errors.New("configuration: consent_api needs listen and a configured tenant")
+	}
 	return c, nil
+}
+
+// listeners returns the event, operator and consent addresses; empty means off.
+func (c *config) listeners() [3]string {
+	out := [3]string{c.Listen}
+	if c.OperatorAPI != nil {
+		out[1] = c.OperatorAPI.Listen
+	}
+	if c.ConsentAPI != nil {
+		out[2] = c.ConsentAPI.Listen
+	}
+	return out
+}
+
+// person refuses values that the schema gives a special meaning.
+func person(subject string) bool {
+	return subject != "" && subject != "*" && subject != "unassigned" && len(subject) <= 256
+}
+
+// identities prepares the sign-in of each configured management API. The two
+// must not share a key, or one could act as the other at Identity.
+func (c *config) identities(log *slog.Logger) (operator, consent *identity, err error) {
+	if a := c.OperatorAPI; a != nil {
+		if operator, err = c.identity("operator_api", operatorService, operatorScope, a.Identity, log); err != nil {
+			return nil, nil, err
+		}
+	}
+	if a := c.ConsentAPI; a != nil {
+		if consent, err = c.identity("consent_api", consentService, consentScope, a.Identity, log); err != nil {
+			return nil, nil, err
+		}
+	}
+	if operator != nil && consent != nil && operator.config.Key.String() == consent.config.Key.String() {
+		return nil, nil, errors.New("configuration: operator_api and consent_api need different identity keys")
+	}
+	return operator, consent, nil
 }
 
 func loopback(address string) bool {

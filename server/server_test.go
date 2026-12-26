@@ -233,12 +233,12 @@ VALUES ('a','` + source + `','main','person','{*}','` + receiver.URL + `/hook',t
 	} {
 		c := maps.Clone(base)
 		change(c)
-		if err := run(t.Context(), putJSON(t, dir, c), nil, discard, func(string, string) { t.Error("listening with", name) }); err == nil {
+		if err := run(t.Context(), putJSON(t, dir, c), nil, discard, func(...string) { t.Error("listening with", name) }); err == nil {
 			t.Error("accepted", name)
 		}
 	}
 	db.Admin("CREATE OR REPLACE FUNCTION relay.schema_version() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 999';")
-	if err := run(t.Context(), putJSON(t, dir, base), nil, discard, func(string, string) {}); err == nil || !strings.Contains(err.Error(), "schema version") {
+	if err := run(t.Context(), putJSON(t, dir, base), nil, discard, func(...string) {}); err == nil || !strings.Contains(err.Error(), "schema version") {
 		t.Error("accepted another schema version", err)
 	}
 	db.Admin("CREATE OR REPLACE FUNCTION relay.schema_version() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 3';")
@@ -247,11 +247,11 @@ VALUES ('a','` + source + `','main','person','{*}','` + receiver.URL + `/hook',t
 	var out buffer
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
-	reload, addresses, ended := make(chan os.Signal), make(chan [2]string, 1), make(chan error, 1)
+	reload, addresses, ended := make(chan os.Signal), make(chan []string, 1), make(chan error, 1)
 	go func() {
-		ended <- run(ctx, path, reload, slog.New(slog.NewJSONHandler(&out, nil)), func(a, b string) { addresses <- [2]string{a, b} })
+		ended <- run(ctx, path, reload, slog.New(slog.NewJSONHandler(&out, nil)), func(a ...string) { addresses <- a })
 	}()
-	var at [2]string
+	var at []string
 	select {
 	case at = <-addresses:
 	case err := <-ended:

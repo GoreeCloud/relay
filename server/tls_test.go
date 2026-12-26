@@ -65,7 +65,7 @@ func TestTLSAndCertificateRenewal(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	reload, address, ended := make(chan os.Signal), make(chan string, 1), make(chan error, 1)
 	go func() {
-		ended <- run(ctx, path, reload, slog.New(slog.NewJSONHandler(&out, nil)), func(a, _ string) { address <- a })
+		ended <- run(ctx, path, reload, slog.New(slog.NewJSONHandler(&out, nil)), func(a ...string) { address <- a[0] })
 	}()
 	var at string
 	select {

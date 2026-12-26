@@ -1,6 +1,6 @@
 # Implemented features
 
-Document revision: rev.7 | Edition: 0.1.0 (planning) | Last edited: 2026-12-26T16:49:16+00:00
+Document revision: rev.8 | Edition: 0.1.0 (planning) | Last edited: 2026-12-26T18:05:27+00:00
 
 Development foundation: bounded envelope validation, HMAC v1 signing/verification with rotation/timestamp checks, and bounded retry calculation.
 
@@ -16,4 +16,6 @@ Development server (same tests, plus the container image running read-only witho
 
 Development subscription management (same tests): operators and the people concerned use separate logins, functions and HTTP APIs; negative tests for consenting on someone's behalf, other people, other tenants and stale revisions; schema upgrade and an identical way back. See [MANAGEMENT](MANAGEMENT.md).
 
-Limits: the management APIs are not in the server and have no sign-in; no address-based limits for unauthenticated clients, metrics or processing receipts, no payload encryption, no live Identity, no GoreeShield connection or consent screen, no field-level minimization, performance or production qualification. No UI, production security or MIPS qualification.
+Development sign-in for both APIs (server tests with a stand-in for Identity, and the main path with its real engine): online check of every token; negative tests for the wrong service, permission, issuer, app, account type, age and signature, revoked tokens, outages and people who are not operators. See [MANAGEMENT](MANAGEMENT.md).
+
+Limits: nothing is registered at a live GoreeCloud Identity; no address-based limits for unauthenticated clients, metrics or processing receipts, no payload encryption, no live Identity, no GoreeShield connection or consent screen, no field-level minimization, performance or production qualification. No UI, production security or MIPS qualification.
