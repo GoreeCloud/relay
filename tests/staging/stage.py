@@ -66,7 +66,7 @@ class Stage:
         self.write(self.private / "database.env", f"POSTGRES_PASSWORD={secrets.token_hex(24)}\n", 0o600)
         logins = {f"pub_{n}": "relay_publisher" for n in PUBLISHERS} | {"work": "relay_worker", "keep": "relay_maintenance"}
         sql = ["CREATE ROLE relay_owner NOLOGIN; CREATE ROLE relay_publisher NOLOGIN; CREATE ROLE relay_worker NOLOGIN;",
-               "CREATE ROLE relay_maintenance NOLOGIN; GRANT CREATE ON DATABASE relay TO relay_owner;"]
+               "CREATE ROLE relay_maintenance NOLOGIN; CREATE ROLE relay_operator NOLOGIN; CREATE ROLE relay_consent NOLOGIN; GRANT CREATE ON DATABASE relay TO relay_owner;"]
         for login, group in logins.items():
             password = secrets.token_hex(24)
             self.write(relay / f"{login}.db", f"host=/run/postgresql dbname=relay user={login} password={password} sslmode=disable\n")
@@ -85,14 +85,28 @@ class Stage:
         self.compose("up", "-d", "--wait", "--pull", "never", "database")
         if self.sql("SELECT count(*) FROM pg_namespace WHERE nspname='relay';") == "0":
             self.sql((self.private / "logins.sql").read_text())
-            self.sql("SET ROLE relay_owner;\n" + (ROOT / "storage/postgres/001-foundation.sql").read_text())
+            for step in ("001-foundation", "002-consent-management"):
+                self.sql("SET ROLE relay_owner;\n" + (ROOT / f"storage/postgres/{step}.sql").read_text())
             for n in PUBLISHERS:
                 self.sql(f"""INSERT INTO relay.source_policy VALUES ('staging','{source(n)}',3600,100000);
 INSERT INTO relay.publisher_grant VALUES ('pub_{n}','{source(n)}','staging',true);
-INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent,max_in_flight)
-VALUES ('staging','{source(n)}','receiver','{{staging.synthetic}}','https://{RECEIVER}:8443/hook',true,true,4);""")
+INSERT INTO relay.subscription(tenant,source,subscriber,subject,event_types,endpoint,enabled,consent,max_in_flight)
+VALUES ('staging','{source(n)}','receiver','staging-person','{{staging.synthetic}}','https://{RECEIVER}:8443/hook',true,true,4);""")
             self.sql("INSERT INTO relay.worker_grant VALUES ('work','staging',true);")
         self.compose("up", "-d", "--wait", "--pull", "never")
+
+    def upgrade(self, image):
+        """Take a version 2 trial to version 3, as docs/MANAGEMENT.md describes. Keeps the data."""
+        self.compose("stop", "relay")
+        backup = self.compose("exec", "-T", "database", "sh", "-c", 'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -U postgres -d relay -n relay')
+        self.write(self.private / f"before-upgrade-{int(time.time())}.sql", backup)
+        for role in ("relay_operator", "relay_consent"):
+            if self.sql(f"SELECT count(*) FROM pg_roles WHERE rolname='{role}';") == "0":
+                self.sql(f"CREATE ROLE {role} NOLOGIN;")
+        self.sql("SET ROLE relay_owner;\n" + (ROOT / "storage/postgres/002-consent-management.sql").read_text())
+        (self.dir / ".env").write_text(f"RELAY_IMAGE={image}\nRELAY_USER={os.getuid()}:{os.getgid()}\n")
+        self.compose("up", "-d", "--wait", "--pull", "never")
+        self.sql("UPDATE relay.subscription SET subject='staging-person'; UPDATE relay.subscription SET consent=true;")
 
     def send(self, name, prefix, n, parallel=1, every="0s"):
         return json.loads(self.compose("run", "--rm", "-T", "--no-deps", "sender", "send", "-url", "http://relay:8080", "-publisher", name,
@@ -132,14 +146,16 @@ VALUES ('staging','{source(n)}','receiver','{{staging.synthetic}}','https://{REC
 if __name__ == "__main__":
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("directory")
-    a.add_argument("action", choices=("init", "up", "status", "down"))
-    a.add_argument("--image", help="init: a relayd image already present on this host")
+    a.add_argument("action", choices=("init", "up", "upgrade", "status", "down"))
+    a.add_argument("--image", help="init, upgrade: a relayd image already present on this host")
     a.add_argument("--go", default="go")
     o = a.parse_args()
     stage = Stage(o.directory)
+    if o.action in ("init", "upgrade") and not o.image:
+        a.error(o.action + " needs --image")
     if o.action == "init":
-        if not o.image:
-            a.error("init needs --image")
         stage.init(o.image, o.go)
+    elif o.action == "upgrade":
+        stage.upgrade(o.image)
     else:
         getattr(stage, o.action)()

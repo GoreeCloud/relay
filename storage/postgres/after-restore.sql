@@ -6,5 +6,7 @@
 BEGIN;
 UPDATE relay.publisher_grant SET enabled=false;
 UPDATE relay.worker_grant SET enabled=false;
+UPDATE relay.operator_grant SET enabled=false;
+UPDATE relay.consent_grant SET enabled=false;
 UPDATE relay.subscription SET enabled=false;
 COMMIT;

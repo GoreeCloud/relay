@@ -51,8 +51,8 @@ func TestRestoreFromBackup(t *testing.T) {
 INSERT INTO relay.source_policy VALUES ('a','` + source + `',300,100);
 INSERT INTO relay.publisher_grant VALUES ('pub','` + source + `','a',true);
 INSERT INTO relay.worker_grant VALUES ('work','a',true);
-INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent)
-VALUES ('a','` + source + `','main','{*}','https://main.example/hook',true,true);`)
+INSERT INTO relay.subscription(tenant,source,subscriber,subject,event_types,endpoint,enabled,consent)
+VALUES ('a','` + source + `','main','person','{*}','https://main.example/hook',true,true);`)
 	store, queue := connect(live)
 	for _, id := range []string{"done", "waiting"} {
 		if _, err := store.Accept(ctx, source, event(id)); err != nil {

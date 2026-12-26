@@ -1,6 +1,6 @@
 # Private staging kit
 
-Document revision: rev.1 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T18:01:24+00:00
+Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-26T16:49:16+00:00
 
 Runs `relayd`, its own PostgreSQL and a verifying receiver on one host with synthetic events. The containers share an internal network with no host port and no route out. Needs Docker Compose, Python 3 and Go; nothing is downloaded by the kit.
 
@@ -12,6 +12,8 @@ python3 tests/staging/trial.py DIRECTORY   # about ten minutes
 python3 tests/staging/stage.py DIRECTORY status
 python3 tests/staging/stage.py DIRECTORY down
 ```
+
+`upgrade --image IMAGE` takes a version 2 trial to version 3 and keeps its data.
 
 `init` creates the directory and generates every key and password in it. `down` removes the project's containers, network, volumes and that directory. The image is yours to remove.
 

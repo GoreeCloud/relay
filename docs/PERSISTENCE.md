@@ -1,6 +1,6 @@
 # Relay PostgreSQL development persistence
 
-Document revision: rev.6 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-22T18:01:24+00:00
+Document revision: rev.7 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-26T16:49:16+00:00
 
 ## Ownership and scope
 Original SQL, not a Notify schema fork. Mesh orchestrates; Relay owns event transport; Notify owns recipient-specific delivery; Open Sync owns state reconciliation. This development slice implements event acceptance, subscriptions and one delivery record per event and subscription, not webhook I/O (see [INGRESS](INGRESS.md) and [OUTBOUND](OUTBOUND.md)), live Identity authorization, encrypted application payloads or a production migration.
@@ -24,16 +24,16 @@ A subscription names one subscriber, one source, the exact event types wanted (o
 | Switch | Meaning |
 | --- | --- |
 | `enabled` | An operator allows this connection |
-| `consent` | The affected person's agreement is recorded |
+| `consent` | The person named in `subject` agreed; see [MANAGEMENT](MANAGEMENT.md) |
 
 Rules:
 
 - **Granting starts now.** Only events accepted while both switches are on create deliveries. Earlier events are never sent.
 - **Withdrawing takes effect at once.** After it commits, no content is released, even to a worker already holding the delivery. Content already released cannot be recalled.
-- **Granting again starts fresh.** Changing a switch, the destination or the event types takes a new revision. Deliveries waiting under an older revision are closed as `withdrawn`. An event accepted for one destination is therefore never sent to another.
-- **Decisions are recorded.** A trigger writes each creation, material change and removal to `subscription_history` with the login and time. Runtime roles cannot read or change it. A superuser can, TRUNCATE is not recorded, and there is no retention limit yet.
+- **Granting again starts fresh.** Changing a switch, the person, the destination or the event types takes a new revision, and changing any but a switch also withdraws consent. Deliveries waiting under an older revision are closed as `withdrawn`. An event accepted for one destination is therefore never sent to another.
+- **Decisions are recorded.** A trigger writes each creation, material change and removal to `subscription_history` with the login and time. Runtime roles cannot read or change it. A superuser can, and TRUNCATE is not recorded. Decisions are kept for one year, and always the latest one of a subscription that still exists.
 
-These rules follow Notify's consent model and GoreeShield's revision model, so an adapter can be added later. Today only the schema owner can set the switches. There is no GoreeShield connection, consent screen or management API. Subscribers receive the whole event; field-level minimization is not implemented.
+These rules follow Notify's consent model and GoreeShield's revision model, so an adapter can be added later. There is no GoreeShield connection or consent screen. Subscribers receive the whole event; field-level minimization is not implemented.
 
 ## Worker contract
 | Step | Function | Behavior |

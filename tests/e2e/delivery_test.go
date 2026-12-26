@@ -102,9 +102,9 @@ ALTER ROLE work SET default_transaction_isolation = 'serializable';
 INSERT INTO relay.source_policy VALUES ('a','` + source + `',300,100);
 INSERT INTO relay.publisher_grant VALUES ('pub','` + source + `','a',true);
 INSERT INTO relay.worker_grant VALUES ('work','a',true);
-INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent) VALUES
- ('a','` + source + `','main','{example.created}','` + mainURL + `',true,true),
- ('a','` + source + `','quiet','{*}','` + quietURL + `',true,false);`)
+INSERT INTO relay.subscription(tenant,source,subscriber,subject,event_types,endpoint,enabled,consent) VALUES
+ ('a','` + source + `','main','person','{example.created}','` + mainURL + `',true,true),
+ ('a','` + source + `','quiet','person','{*}','` + quietURL + `',true,false);`)
 	open := func(user string) *sql.DB {
 		db, err := sql.Open("pgx", f.URL(user))
 		if err != nil {
