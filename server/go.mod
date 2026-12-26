@@ -3,7 +3,9 @@ module github.com/GoreeCloud/relay/server
 go 1.27.0
 
 require (
+	github.com/GoreeCloud/identity/integrations/oidc/accesstoken v0.0.0-20261226124434-66dc61020abe
 	github.com/GoreeCloud/relay v0.0.0
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

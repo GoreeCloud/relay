@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fake struct {
@@ -19,22 +20,22 @@ type fake struct {
 
 func (f *fake) note(s string) error { f.calls = append(f.calls, s); return f.err }
 
-func (f *fake) Subscriptions(_ context.Context, _ string, _ int64, _ int) ([]Subscription, error) {
+func (f *fake) Subscriptions(_ context.Context, _ Actor, _ int64, _ int) ([]Subscription, error) {
 	return make([]Subscription, f.n), f.note("list")
 }
-func (f *fake) Create(_ context.Context, tenant string, s Subscription) (int64, int64, error) {
-	f.who.Tenant, f.sub = tenant, s
+func (f *fake) Create(_ context.Context, a Actor, s Subscription) (int64, int64, error) {
+	f.who, f.sub = a, s
 	return 7, 1, f.note("create")
 }
-func (f *fake) Update(_ context.Context, _ string, s Subscription) (int64, bool, error) {
+func (f *fake) Update(_ context.Context, _ Actor, s Subscription) (int64, bool, error) {
 	f.sub = s
 	return 3, false, f.note("update")
 }
-func (f *fake) Enable(context.Context, string, int64, bool) (int64, error) {
+func (f *fake) Enable(context.Context, Actor, int64, bool) (int64, error) {
 	return 2, f.note("enable")
 }
-func (f *fake) Remove(context.Context, string, int64) error { return f.note("remove") }
-func (f *fake) History(context.Context, string, int64, int) ([]Change, error) {
+func (f *fake) Remove(context.Context, Actor, int64) error { return f.note("remove") }
+func (f *fake) History(context.Context, Actor, int64, int) ([]Change, error) {
 	return nil, f.note("history")
 }
 func (f *fake) Connections(_ context.Context, a Actor, _ int64, _ int) ([]Connection, error) {
@@ -56,6 +57,12 @@ func bearer(r *http.Request) (Actor, error) {
 		return Actor{"home", "ana"}, nil
 	case "Bearer nobody":
 		return Actor{Tenant: "home"}, nil
+	case "Bearer stranger":
+		return Actor{"home", "ana"}, ErrDenied
+	case "Bearer narrow":
+		return Actor{"home", "ana"}, &Refusal{Scope: "x.y.write"}
+	case "Bearer stale":
+		return Actor{"home", "ana"}, &Refusal{MaxAge: 5 * time.Minute}
 	case "Bearer outage":
 		return Actor{"home", "ana"}, ErrUnavailable
 	}
@@ -113,7 +120,7 @@ func TestEveryRouteAuthenticatesFirst(t *testing.T) {
 		if r.consent {
 			h = consent
 		}
-		for token, code := range map[string]int{"": 401, "wrong": 401, "outage": 503} {
+		for token, code := range map[string]int{"": 401, "wrong": 401, "outage": 503, "stranger": 403, "narrow": 403, "stale": 401} {
 			if w := call(h, r.method, r.path, token, r.body); w.Code != code || strings.Contains(w.Body.String(), "leak") {
 				t.Error(r.method, r.path, token, w.Code, w.Body)
 			}
@@ -225,5 +232,22 @@ func TestStoreErrorsAndPaging(t *testing.T) {
 	}
 	if _, err := NewConsent(bearer, nil); err == nil {
 		t.Error("accepted no store")
+	}
+}
+
+func TestRefusalsUseStandardTerms(t *testing.T) {
+	_, consent, _ := setup(t)
+	for token, want := range map[string][2]string{
+		"":         {"Bearer", "unauthorized"},
+		"wrong":    {`Bearer error="invalid_token"`, "unauthorized"},
+		"narrow":   {`Bearer error="insufficient_scope", scope="x.y.write"`, "denied"},
+		"stale":    {`Bearer error="insufficient_user_authentication", max_age=300`, "sign_in_again"},
+		"stranger": {"", "denied"},
+		"outage":   {"", "unavailable"},
+	} {
+		w := call(consent, "GET", "/v1/consents", token, "")
+		if w.Header().Get("WWW-Authenticate") != want[0] || !strings.Contains(w.Body.String(), want[1]) {
+			t.Error(token, w.Header(), w.Body)
+		}
 	}
 }

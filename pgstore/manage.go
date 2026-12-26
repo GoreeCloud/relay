@@ -112,9 +112,9 @@ func encode(list []string) string {
 const fromJSON = "ARRAY(SELECT jsonb_array_elements_text($%d::jsonb))"
 
 // Subscriptions lists a page after the given ID.
-func (o *Operator) Subscriptions(ctx context.Context, tenant string, after int64, limit int) (out []manage.Subscription, err error) {
+func (o *Operator) Subscriptions(ctx context.Context, a manage.Actor, after int64, limit int) (out []manage.Subscription, err error) {
 	err = o.query(ctx, "list", `SELECT id, source, subscriber, subject, to_json(event_types)::text, endpoint, max_in_flight, enabled, consent, revision
- FROM relay.operator_list($1::text, $2::bigint, $3::integer)`, []any{tenant, after, limit}, func(r *sql.Rows) error {
+ FROM relay.operator_list($1::text, $2::bigint, $3::integer)`, []any{a.Tenant, after, limit}, func(r *sql.Rows) error {
 		var s manage.Subscription
 		err := r.Scan(&s.ID, &s.Source, &s.Subscriber, &s.Subject, types{&s.EventTypes}, &s.Endpoint, &s.MaxInFlight, &s.Enabled, &s.Consent, &s.Revision)
 		out = append(out, s)
@@ -124,41 +124,41 @@ func (o *Operator) Subscriptions(ctx context.Context, tenant string, after int64
 }
 
 // Create adds a subscription, switched off and without consent.
-func (o *Operator) Create(ctx context.Context, tenant string, s manage.Subscription) (id, revision int64, err error) {
+func (o *Operator) Create(ctx context.Context, a manage.Actor, s manage.Subscription) (id, revision int64, err error) {
 	err = o.query(ctx, "create", "SELECT id, revision FROM relay.operator_create($1::text, $2::text, $3::text, $4::text, "+
 		fmt.Sprintf(fromJSON, 5)+", $6::text, $7::integer)",
-		[]any{tenant, s.Source, s.Subscriber, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight},
+		[]any{a.Tenant, s.Source, s.Subscriber, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight},
 		func(r *sql.Rows) error { return r.Scan(&id, &revision) })
 	return id, revision, err
 }
 
 // Update replaces the settings of a subscription last seen at s.Revision.
-func (o *Operator) Update(ctx context.Context, tenant string, s manage.Subscription) (revision int64, consent bool, err error) {
+func (o *Operator) Update(ctx context.Context, a manage.Actor, s manage.Subscription) (revision int64, consent bool, err error) {
 	err = o.query(ctx, "update", "SELECT revision, consent FROM relay.operator_update($1::text, $2::bigint, $3::bigint, $4::text, "+
 		fmt.Sprintf(fromJSON, 5)+", $6::text, $7::integer)",
-		[]any{tenant, s.ID, s.Revision, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight},
+		[]any{a.Tenant, s.ID, s.Revision, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight},
 		func(r *sql.Rows) error { return r.Scan(&revision, &consent) })
 	return revision, consent, err
 }
 
 // Enable switches a subscription on or off.
-func (o *Operator) Enable(ctx context.Context, tenant string, id int64, enabled bool) (revision int64, err error) {
-	err = o.query(ctx, "enable", "SELECT relay.operator_enable($1::text, $2::bigint, $3::boolean)", []any{tenant, id, enabled},
+func (o *Operator) Enable(ctx context.Context, a manage.Actor, id int64, enabled bool) (revision int64, err error) {
+	err = o.query(ctx, "enable", "SELECT relay.operator_enable($1::text, $2::bigint, $3::boolean)", []any{a.Tenant, id, enabled},
 		func(r *sql.Rows) error { return r.Scan(&revision) })
 	return revision, err
 }
 
 // Remove deletes a subscription and its deliveries. Its history stays.
-func (o *Operator) Remove(ctx context.Context, tenant string, id int64) error {
-	return o.query(ctx, "remove", "SELECT relay.operator_remove($1::text, $2::bigint)::text", []any{tenant, id},
+func (o *Operator) Remove(ctx context.Context, a manage.Actor, id int64) error {
+	return o.query(ctx, "remove", "SELECT relay.operator_remove($1::text, $2::bigint)::text", []any{a.Tenant, id},
 		func(*sql.Rows) error { return nil })
 }
 
 // History lists changes, newest first, before the given entry or from the newest.
-func (o *Operator) History(ctx context.Context, tenant string, before int64, limit int) (out []manage.Change, err error) {
+func (o *Operator) History(ctx context.Context, a manage.Actor, before int64, limit int) (out []manage.Change, err error) {
 	err = o.query(ctx, "history", `SELECT id, changed_at, subscription_id, action, source, subscriber, coalesce(subject, ''),
  to_json(event_types)::text, endpoint, enabled, consent, revision, changed_by
- FROM relay.operator_history($1::text, nullif($2::bigint, 0), $3::integer)`, []any{tenant, before, limit}, func(r *sql.Rows) error {
+ FROM relay.operator_history($1::text, nullif($2::bigint, 0), $3::integer)`, []any{a.Tenant, before, limit}, func(r *sql.Rows) error {
 		var c manage.Change
 		err := r.Scan(&c.ID, &c.At, &c.SubscriptionID, &c.Action, &c.Source, &c.Subscriber, &c.Subject, types{&c.EventTypes},
 			&c.Endpoint, &c.Enabled, &c.Consent, &c.Revision, &c.By)

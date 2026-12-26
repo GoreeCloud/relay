@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/GoreeCloud/relay/ingress"
+	"github.com/GoreeCloud/relay/manage"
 	"github.com/GoreeCloud/relay/outbound"
 	"github.com/GoreeCloud/relay/pgstore"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,7 +24,7 @@ const schemaVersion = 3
 // runtime is everything built from one reading of the configuration. A reload
 // builds a complete new one before the old one is retired.
 type runtime struct {
-	handler  http.Handler
+	handlers [3]http.Handler // events, operators, consent; nil means off
 	cert     *tls.Certificate
 	pools    []*sql.DB
 	loops    []func(context.Context)
@@ -137,7 +138,7 @@ func build(ctx context.Context, c *config, log *slog.Logger) (r *runtime, err er
 		publishers[i] = ingress.Publisher{Name: p.Name, Source: p.Source, Keys: keys, Acceptor: store,
 			Allow: newBucket(p.RatePerMinute).allow}
 	}
-	if r.handler, err = ingress.New(publishers, ingress.Options{Observe: func(publisher, outcome string) {
+	if r.handlers[0], err = ingress.New(publishers, ingress.Options{Observe: func(publisher, outcome string) {
 		level := slog.LevelWarn
 		if outcome == "accepted" || outcome == "duplicate" {
 			level = slog.LevelInfo
@@ -191,7 +192,43 @@ func build(ctx context.Context, c *config, log *slog.Logger) (r *runtime, err er
 		}
 		r.loops = append(r.loops, func(ctx context.Context) { purge(ctx, db, log) })
 	}
-	return r, nil
+	return r, r.management(ctx, c, log, logins)
+}
+
+func (r *runtime) management(ctx context.Context, c *config, log *slog.Logger, logins map[string]string) error {
+	operator, consent, err := c.identities(log)
+	if err != nil {
+		return err
+	}
+	if operator != nil {
+		stores := operatorStores{}
+		for _, o := range c.OperatorAPI.Operators {
+			db, err := r.open(ctx, c, fmt.Sprintf("operator %q", o.Name), o.DatabaseURLFile, "relay_operator", 2, logins)
+			if err != nil {
+				return err
+			}
+			if stores[o.Subject], err = pgstore.NewOperator(db); err != nil {
+				return err
+			}
+		}
+		if r.handlers[1], err = manage.NewOperator(operatorCaller(operator, c.OperatorAPI.Operators), stores); err != nil {
+			return err
+		}
+	}
+	if consent != nil {
+		db, err := r.open(ctx, c, "consent_api", c.ConsentAPI.DatabaseURLFile, "relay_consent", 4, logins)
+		if err != nil {
+			return err
+		}
+		store, err := pgstore.NewConsent(db)
+		if err != nil {
+			return err
+		}
+		if r.handlers[2], err = manage.NewConsent(consentCaller(consent, c.ConsentAPI.Tenant), store); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // purge removes events past retention, and decisions older than a year, once a

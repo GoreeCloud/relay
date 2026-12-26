@@ -1,5 +1,5 @@
-// Command relayd runs GoreeCloud Relay: signed event ingress, outbound delivery
-// and retention cleanup. SIGHUP reloads the configuration, keys and certificate.
+// Command relayd runs GoreeCloud Relay: signed event ingress, outbound delivery,
+// retention cleanup and, when configured, the operator and consent APIs. SIGHUP reloads the configuration, keys and certificate.
 package main
 
 import (
@@ -44,7 +44,7 @@ func main() {
 		defer stop()
 		reload := make(chan os.Signal, 1)
 		signal.Notify(reload, syscall.SIGHUP)
-		err = run(ctx, *path, reload, log, func(string, string) {})
+		err = run(ctx, *path, reload, log, func(...string) {})
 	}
 	if err != nil {
 		log.Error("stopped", "error", err.Error())
@@ -81,6 +81,17 @@ func checkConfig(path string) error {
 	}
 	if c.Maintenance != nil {
 		files = append(files, c.Maintenance.DatabaseURLFile)
+	}
+	if a := c.OperatorAPI; a != nil {
+		for _, o := range a.Operators {
+			files = append(files, o.DatabaseURLFile)
+		}
+	}
+	if a := c.ConsentAPI; a != nil {
+		files = append(files, a.DatabaseURLFile)
+	}
+	if _, _, err = c.identities(slog.New(slog.DiscardHandler)); err != nil {
+		return err
 	}
 	for _, f := range files {
 		if _, err = c.database(f); err != nil {
@@ -137,7 +148,43 @@ func (c *current) swap(next *runtime) *runtime {
 	return old
 }
 
-func run(ctx context.Context, path string, reload <-chan os.Signal, log *slog.Logger, listening func(service, health string)) error {
+// server serves one of the runtime's handlers. Each has its own slots, so a flood
+// of events cannot keep anyone from withdrawing consent.
+func (c *current) server(which, slots int, encrypted bool) *http.Server {
+	free := make(chan struct{}, slots)
+	s := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case free <- struct{}{}:
+				defer func() { <-free }()
+			default:
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, `{"status":"busy"}`, http.StatusServiceUnavailable)
+				return
+			}
+			rt, done := c.acquire()
+			defer done()
+			rt.handlers[which].ServeHTTP(w, r)
+		}),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second,
+		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: quiet,
+	}
+	if encrypted {
+		s.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			c.mu.RLock()
+			defer c.mu.RUnlock()
+			return c.rt.cert, nil
+		}}
+	}
+	return s
+}
+
+var quiet = stdlog.New(io.Discard, "", 0) // connection errors carry client addresses
+
+const managementSlots = 32
+
+// run reports the event, health, operator and consent addresses once listening.
+func run(ctx context.Context, path string, reload <-chan os.Signal, log *slog.Logger, listening func(addresses ...string)) error {
 	c, err := loadConfig(path)
 	if err != nil {
 		return err
@@ -152,59 +199,47 @@ func run(ctx context.Context, path string, reload <-chan os.Signal, log *slog.Lo
 		return err
 	}
 	state := &current{rt: first}
-	service, err := net.Listen("tcp", c.Listen)
-	if err != nil {
-		first.closePools()
-		return err
-	}
-	defer service.Close()
 	health, err := net.Listen("tcp", c.HealthListen)
 	if err != nil {
 		first.closePools()
 		return err
 	}
 	defer health.Close()
-
-	slots := make(chan struct{}, c.MaxRequests)
-	quiet := stdlog.New(io.Discard, "", 0) // connection errors carry client addresses
-	main := &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			default:
-				w.Header().Set("Retry-After", "5")
-				http.Error(w, `{"status":"busy"}`, http.StatusServiceUnavailable)
-				return
-			}
-			rt, done := state.acquire()
-			defer done()
-			rt.handler.ServeHTTP(w, r)
-		}),
-		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second,
-		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: quiet,
-	}
-	if c.TLS != nil {
-		main.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			state.mu.RLock()
-			defer state.mu.RUnlock()
-			return state.rt.cert, nil
-		}}
+	addresses := []string{"", health.Addr().String(), "", ""}
+	servers, sockets := []*http.Server{}, []net.Listener{}
+	for which, address := range c.listeners() {
+		if address == "" {
+			continue
+		}
+		socket, err := net.Listen("tcp", address)
+		if err != nil {
+			first.closePools()
+			return err
+		}
+		defer socket.Close()
+		slots := managementSlots
+		if which == 0 {
+			slots = c.MaxRequests
+		}
+		servers, sockets = append(servers, state.server(which, slots, c.TLS != nil)), append(sockets, socket)
+		addresses[[]int{0, 2, 3}[which]] = socket.Addr().String()
 	}
 	probes := &http.Server{Handler: probeHandler(state), ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second,
 		MaxHeaderBytes: 4 << 10, ErrorLog: quiet}
-	failed := make(chan error, 2)
-	go func() {
-		if c.TLS != nil {
-			failed <- main.ServeTLS(service, "", "")
-		} else {
-			failed <- main.Serve(service)
-		}
-	}()
+	failed := make(chan error, len(servers)+1)
+	for i, s := range servers {
+		go func() {
+			if c.TLS != nil {
+				failed <- s.ServeTLS(sockets[i], "", "")
+			} else {
+				failed <- s.Serve(sockets[i])
+			}
+		}()
+	}
 	go func() { failed <- probes.Serve(health) }()
 	first.start()
-	log.Info("started", "publishers", len(c.Publishers), "tenants", len(c.Tenants))
-	listening(service.Addr().String(), health.Addr().String())
+	log.Info("started", "publishers", len(c.Publishers), "tenants", len(c.Tenants), "operator_api", c.OperatorAPI != nil, "consent_api", c.ConsentAPI != nil)
+	listening(addresses...)
 
 	var retiring sync.WaitGroup
 	for done := false; !done; {
@@ -215,8 +250,8 @@ func run(ctx context.Context, path string, reload <-chan os.Signal, log *slog.Lo
 			done = true
 		case <-reload:
 			next, err := loadConfig(path)
-			if err == nil && (next.Listen != c.Listen || next.HealthListen != c.HealthListen || (next.TLS == nil) != (c.TLS == nil) || next.MaxRequests != c.MaxRequests) {
-				err = errors.New("listen, health_listen, max_requests and the use of tls need a restart")
+			if err == nil && (next.listeners() != c.listeners() || next.HealthListen != c.HealthListen || (next.TLS == nil) != (c.TLS == nil) || next.MaxRequests != c.MaxRequests) {
+				err = errors.New("listener addresses, max_requests and the use of tls need a restart")
 			}
 			var rt *runtime
 			if err == nil {
@@ -235,7 +270,13 @@ func run(ctx context.Context, path string, reload <-chan os.Signal, log *slog.Lo
 	log.Info("stopping")
 	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	stopErr := main.Shutdown(limit)
+	var stopping sync.WaitGroup
+	stopped := make([]error, len(servers))
+	for i, s := range servers {
+		stopping.Go(func() { stopped[i] = s.Shutdown(limit) })
+	}
+	stopping.Wait()
+	stopErr := errors.Join(stopped...)
 	state.swap(nil).retire()
 	retiring.Wait()
 	_ = probes.Close()

@@ -26,15 +26,32 @@ var (
 )
 
 // Actor is who the request comes from, as established by the Authenticator and
-// never by the request's own content. Subject is the person; operators need none.
+// never by the request's own content. Subject is the person who signed in.
 type Actor struct{ Tenant, Subject string }
 
 // Authenticator identifies the caller or returns an error. ErrUnavailable means
-// that it could not decide; any other error means that the caller is refused.
+// that it could not decide, ErrDenied that a known caller may not use this API, and
+// a Refusal what is missing. Any other error means that the caller is refused.
 type Authenticator func(*http.Request) (Actor, error)
 
 // ErrUnavailable is returned by an Authenticator that cannot reach its source.
 var ErrUnavailable = errors.New("authentication unavailable")
+
+// Refusal tells the caller's app what is missing, in the terms of RFC 6750 and
+// RFC 9470. Set one field.
+type Refusal struct {
+	Scope  string        // the permission the token lacks
+	MaxAge time.Duration // the person must have signed in within this time
+}
+
+func (r *Refusal) Error() string { return "refused: more is needed" }
+
+func (r *Refusal) answer() (challenge string, code int, text string) {
+	if r.Scope != "" {
+		return `Bearer error="insufficient_scope", scope="` + r.Scope + `"`, http.StatusForbidden, "denied"
+	}
+	return `Bearer error="insufficient_user_authentication", max_age=` + strconv.Itoa(int(r.MaxAge.Seconds())), http.StatusUnauthorized, "sign_in_again"
+}
 
 // Subscription is the operator's view.
 type Subscription struct {
@@ -101,12 +118,12 @@ type Decision struct {
 
 // OperatorStore is implemented by pgstore.Operator.
 type OperatorStore interface {
-	Subscriptions(ctx context.Context, tenant string, after int64, limit int) ([]Subscription, error)
-	Create(ctx context.Context, tenant string, s Subscription) (id, revision int64, err error)
-	Update(ctx context.Context, tenant string, s Subscription) (revision int64, consent bool, err error)
-	Enable(ctx context.Context, tenant string, id int64, enabled bool) (revision int64, err error)
-	Remove(ctx context.Context, tenant string, id int64) error
-	History(ctx context.Context, tenant string, before int64, limit int) ([]Change, error)
+	Subscriptions(ctx context.Context, a Actor, after int64, limit int) ([]Subscription, error)
+	Create(ctx context.Context, a Actor, s Subscription) (id, revision int64, err error)
+	Update(ctx context.Context, a Actor, s Subscription) (revision int64, consent bool, err error)
+	Enable(ctx context.Context, a Actor, id int64, enabled bool) (revision int64, err error)
+	Remove(ctx context.Context, a Actor, id int64) error
+	History(ctx context.Context, a Actor, before int64, limit int) ([]Change, error)
 }
 
 // ConsentStore is implemented by pgstore.Consent.
@@ -149,11 +166,20 @@ func (a *api) handle(pattern string, f func(context.Context, Actor, *http.Reques
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		code, body := http.StatusOK, any(nil)
 		actor, err := a.authenticate(r)
+		var refusal *Refusal
 		switch {
-		case errors.Is(err, ErrUnavailable):
-			code, body = http.StatusServiceUnavailable, status{"unavailable"}
+		case errors.Is(err, ErrUnavailable) || errors.Is(err, ErrDenied):
+			code, body = failure(err)
+		case errors.As(err, &refusal):
+			challenge, n, text := refusal.answer()
+			w.Header().Set("WWW-Authenticate", challenge)
+			code, body = n, status{text}
 		case err != nil || actor.Tenant == "" || (a.person && actor.Subject == ""):
-			w.Header().Set("WWW-Authenticate", "Bearer")
+			challenge := "Bearer"
+			if r.Header.Get("Authorization") != "" {
+				challenge = `Bearer error="invalid_token"`
+			}
+			w.Header().Set("WWW-Authenticate", challenge)
 			code, body = http.StatusUnauthorized, status{"unauthorized"}
 		default:
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -260,7 +286,7 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 		if err != nil {
 			return 0, nil, err
 		}
-		list, err := store.Subscriptions(ctx, who.Tenant, after, limit)
+		list, err := store.Subscriptions(ctx, who, after, limit)
 		return 200, paged(list, limit, func(s Subscription) int64 { return s.ID }), err
 	})
 	a.handle("POST /v1/subscriptions", func(ctx context.Context, who Actor, r *http.Request) (int, any, error) {
@@ -272,7 +298,7 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 		if err := read(r, &in); err != nil {
 			return 0, nil, err
 		}
-		n, revision, err := store.Create(ctx, who.Tenant, Subscription{Source: in.Source, Subscriber: in.Subscriber,
+		n, revision, err := store.Create(ctx, who, Subscription{Source: in.Source, Subscriber: in.Subscriber,
 			Subject: in.Subject, EventTypes: in.EventTypes, Endpoint: in.Endpoint, MaxInFlight: in.MaxInFlight})
 		return 201, map[string]int64{"id": n, "revision": revision}, err
 	})
@@ -288,7 +314,7 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 		if err = read(r, &in); err != nil {
 			return 0, nil, err
 		}
-		revision, consent, err := store.Update(ctx, who.Tenant, Subscription{ID: n, Revision: in.Revision,
+		revision, consent, err := store.Update(ctx, who, Subscription{ID: n, Revision: in.Revision,
 			Subject: in.Subject, EventTypes: in.EventTypes, Endpoint: in.Endpoint, MaxInFlight: in.MaxInFlight})
 		return 200, map[string]any{"revision": revision, "consent": consent}, err
 	})
@@ -306,7 +332,7 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 		if in.Enabled == nil {
 			return 0, nil, ErrInvalid
 		}
-		revision, err := store.Enable(ctx, who.Tenant, n, *in.Enabled)
+		revision, err := store.Enable(ctx, who, n, *in.Enabled)
 		return 200, map[string]any{"enabled": *in.Enabled, "revision": revision}, err
 	})
 	a.handle("DELETE /v1/subscriptions/{id}", func(ctx context.Context, who Actor, r *http.Request) (int, any, error) {
@@ -314,14 +340,14 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusNoContent, nil, store.Remove(ctx, who.Tenant, n)
+		return http.StatusNoContent, nil, store.Remove(ctx, who, n)
 	})
 	a.handle("GET /v1/subscription-history", func(ctx context.Context, who Actor, r *http.Request) (int, any, error) {
 		before, limit, err := paging(r, "before")
 		if err != nil {
 			return 0, nil, err
 		}
-		list, err := store.History(ctx, who.Tenant, before, limit)
+		list, err := store.History(ctx, who, before, limit)
 		return 200, paged(list, limit, func(c Change) int64 { return c.ID }), err
 	})
 	return a.mux, nil
