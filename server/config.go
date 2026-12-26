@@ -131,7 +131,8 @@ func loadConfig(path string) (*config, error) {
 		}
 		seen[t.Name] = true
 	}
-	for _, address := range c.listeners()[1:] {
+	management := c.listeners()
+	for _, address := range management[1:] {
 		if address != "" && c.TLS == nil && !c.BehindTLSProxy && !loopback(address) {
 			return nil, errors.New("configuration: a non-loopback management listener needs tls or behind_tls_proxy")
 		}
