@@ -1,6 +1,8 @@
 # Changelogs
 
-Document revision: rev.8 | Edition: 0.1.0 (planning) | Last edited: 2026-12-26T16:49:16+00:00
+Document revision: rev.9 | Edition: 0.1.0 (planning) | Last edited: 2026-12-26T18:05:27+00:00
+
+2026-12-26 — GoreeCloud Identity sign-in for the operator and consent APIs, now part of the server and off by default. Each has its own address, service name, permissions and key. Operators are listed by name, use their own database login, and need a recent sign-in to change anything. Uses Identity's shared Go module. Tested with a stand-in for Identity only; nothing is registered at a real one. No release or deployment.
 
 2026-12-26 — Subscription management and consent (schema version 3): each connection names the person whose consent it needs; separate operator and consent roles, functions and HTTP APIs; consent tied to the revision the person saw and withdrawn when the person, destination or event types change; one year of history. First numbered schema upgrade, with a tested way back. The upgrade withdraws existing consent, because version 2 did not record whose it was. PostgreSQL test images updated to current builds. Not in the server yet; no release or deployment.
 
