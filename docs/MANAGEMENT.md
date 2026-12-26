@@ -59,6 +59,7 @@ Errors are `{"status":"<code>"}`: 400 `invalid`, 401 `unauthorized`, 403 `denied
 | Threat | Control | Remaining risk |
 | --- | --- | --- |
 | Operator consents for someone | Separate role, login and functions; operator requests with a consent field are refused | The schema owner and database administrators can still change rows; the change is recorded |
+| Operator names the wrong person, for example themselves | The person named is part of what is recorded, and changing it withdraws consent | **Not prevented.** Relay does not know whose data a source carries, so it takes the operator's word. Review the history until a source can name its own person |
 | Person decides for another | The person comes from the authenticator, never from the request; checked again in the database | A `*` login that passes on the wrong person |
 | Agreeing to something that changed | Revision required to grant; relevant changes withdraw consent | None known |
 | Request from another website | JSON content type required, no cross-origin permission given | An authenticator that relies on cookies must add its own protection |

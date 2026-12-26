@@ -3,6 +3,7 @@
 !go.mod
 !relay.go
 !ingress/*.go
+!manage/*.go
 !outbound/*.go
 !pgstore/*.go
 !server/*.go
