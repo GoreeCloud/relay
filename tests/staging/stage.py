@@ -66,7 +66,7 @@ class Stage:
         self.write(self.private / "database.env", f"POSTGRES_PASSWORD={secrets.token_hex(24)}\n", 0o600)
         logins = {f"pub_{n}": "relay_publisher" for n in PUBLISHERS} | {"work": "relay_worker", "keep": "relay_maintenance"}
         sql = ["CREATE ROLE relay_owner NOLOGIN; CREATE ROLE relay_publisher NOLOGIN; CREATE ROLE relay_worker NOLOGIN;",
-               "CREATE ROLE relay_maintenance NOLOGIN; GRANT CREATE ON DATABASE relay TO relay_owner;"]
+               "CREATE ROLE relay_maintenance NOLOGIN; CREATE ROLE relay_operator NOLOGIN; CREATE ROLE relay_consent NOLOGIN; GRANT CREATE ON DATABASE relay TO relay_owner;"]
         for login, group in logins.items():
             password = secrets.token_hex(24)
             self.write(relay / f"{login}.db", f"host=/run/postgresql dbname=relay user={login} password={password} sslmode=disable\n")
@@ -85,12 +85,13 @@ class Stage:
         self.compose("up", "-d", "--wait", "--pull", "never", "database")
         if self.sql("SELECT count(*) FROM pg_namespace WHERE nspname='relay';") == "0":
             self.sql((self.private / "logins.sql").read_text())
-            self.sql("SET ROLE relay_owner;\n" + (ROOT / "storage/postgres/001-foundation.sql").read_text())
+            for step in ("001-foundation", "002-consent-management"):
+                self.sql("SET ROLE relay_owner;\n" + (ROOT / f"storage/postgres/{step}.sql").read_text())
             for n in PUBLISHERS:
                 self.sql(f"""INSERT INTO relay.source_policy VALUES ('staging','{source(n)}',3600,100000);
 INSERT INTO relay.publisher_grant VALUES ('pub_{n}','{source(n)}','staging',true);
-INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent,max_in_flight)
-VALUES ('staging','{source(n)}','receiver','{{staging.synthetic}}','https://{RECEIVER}:8443/hook',true,true,4);""")
+INSERT INTO relay.subscription(tenant,source,subscriber,subject,event_types,endpoint,enabled,consent,max_in_flight)
+VALUES ('staging','{source(n)}','receiver','staging-person','{{staging.synthetic}}','https://{RECEIVER}:8443/hook',true,true,4);""")
             self.sql("INSERT INTO relay.worker_grant VALUES ('work','staging',true);")
         self.compose("up", "-d", "--wait", "--pull", "never")
 

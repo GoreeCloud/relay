@@ -214,8 +214,8 @@ GRANT relay_publisher TO pub; GRANT relay_worker TO work; GRANT relay_maintenanc
 INSERT INTO relay.source_policy VALUES ('a','` + source + `',300,100);
 INSERT INTO relay.publisher_grant VALUES ('pub','` + source + `','a',true);
 INSERT INTO relay.worker_grant VALUES ('work','a',true);
-INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent)
-VALUES ('a','` + source + `','main','{*}','` + receiver.URL + `/hook',true,true);`)
+INSERT INTO relay.subscription(tenant,source,subscriber,subject,event_types,endpoint,enabled,consent)
+VALUES ('a','` + source + `','main','person','{*}','` + receiver.URL + `/hook',true,true);`)
 	base := object{"listen": "127.0.0.1:0", "health_listen": "127.0.0.1:0",
 		"publishers": []object{{"name": "alpha", "source": source, "key_files": []string{"a.key"}, "database_url_file": "pub.db", "rate_per_minute": 300}},
 		"tenants": []object{{"name": "a", "database_url_file": "work.db", "workers": 1, "subscribers": object{
@@ -241,7 +241,7 @@ VALUES ('a','` + source + `','main','{*}','` + receiver.URL + `/hook',true,true)
 	if err := run(t.Context(), putJSON(t, dir, base), nil, discard, func(string, string) {}); err == nil || !strings.Contains(err.Error(), "schema version") {
 		t.Error("accepted another schema version", err)
 	}
-	db.Admin("CREATE OR REPLACE FUNCTION relay.schema_version() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 2';")
+	db.Admin("CREATE OR REPLACE FUNCTION relay.schema_version() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 3';")
 
 	path := putJSON(t, dir, base)
 	var out buffer

@@ -85,7 +85,7 @@ func Empty(t testing.TB) *DB {
 	d := &DB{t, dir, id}
 	d.Ready()
 	d.Admin(`CREATE ROLE relay_owner NOLOGIN; CREATE ROLE relay_publisher NOLOGIN; CREATE ROLE relay_worker NOLOGIN;
-CREATE ROLE relay_maintenance NOLOGIN; GRANT CREATE ON DATABASE postgres TO relay_owner;`)
+CREATE ROLE relay_maintenance NOLOGIN; CREATE ROLE relay_operator NOLOGIN; CREATE ROLE relay_consent NOLOGIN; GRANT CREATE ON DATABASE postgres TO relay_owner;`)
 	return d
 }
 
@@ -100,11 +100,13 @@ func Start(t testing.TB) *DB {
 // Install loads the relay schema.
 func (d *DB) Install() {
 	d.t.Helper()
-	schema, err := os.ReadFile(filepath.Join(Root(), "storage", "postgres", "001-foundation.sql"))
-	if err != nil {
-		d.t.Fatal(err)
+	for _, step := range []string{"001-foundation.sql", "002-consent-management.sql"} {
+		schema, err := os.ReadFile(filepath.Join(Root(), "storage", "postgres", step))
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		d.Admin("SET ROLE relay_owner;\n" + string(schema))
 	}
-	d.Admin("SET ROLE relay_owner;\n" + string(schema))
 }
 
 // Root is the repository directory.

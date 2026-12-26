@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 // runtime is everything built from one reading of the configuration. A reload
 // builds a complete new one before the old one is retired.
@@ -194,7 +194,8 @@ func build(ctx context.Context, c *config, log *slog.Logger) (r *runtime, err er
 	return r, nil
 }
 
-// purge removes events past retention once a minute, in bounded batches.
+// purge removes events past retention, and decisions older than a year, once a
+// minute in bounded batches.
 func purge(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	for {
 		total := 0
@@ -210,8 +211,12 @@ func purge(ctx context.Context, db *sql.DB, log *slog.Logger) {
 				break
 			}
 		}
-		if total > 0 {
-			log.Info("purge", "events", total)
+		var decisions int
+		if err := db.QueryRowContext(ctx, "SELECT relay.purge_history()").Scan(&decisions); err != nil && ctx.Err() == nil {
+			log.Error("purge", "error", describe(err))
+		}
+		if total > 0 || decisions > 0 {
+			log.Info("purge", "events", total, "decisions", decisions)
 		}
 		select {
 		case <-ctx.Done():

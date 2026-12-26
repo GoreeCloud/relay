@@ -31,8 +31,8 @@ func TestIngressToPostgres(t *testing.T) {
 ALTER ROLE pub_a SET default_transaction_isolation = 'repeatable read';`)
 	admin(`INSERT INTO relay.source_policy VALUES ('a','` + source + `',300,5),('b','` + source + `',300,5);
 INSERT INTO relay.publisher_grant VALUES ('pub_a','` + source + `','a',true),('pub_b','` + source + `','b',true);
-INSERT INTO relay.subscription(tenant,source,subscriber,event_types,endpoint,enabled,consent)
-SELECT t,'` + source + `','main','{*}','https://main.example/hook',true,true FROM unnest(ARRAY['a','b']) t;`)
+INSERT INTO relay.subscription(tenant,source,subscriber,subject,event_types,endpoint,enabled,consent)
+SELECT t,'` + source + `','main','person','{*}','https://main.example/hook',true,true FROM unnest(ARRAY['a','b']) t;`)
 
 	open := func(user string) *pgstore.Store {
 		t.Helper()
