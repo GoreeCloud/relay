@@ -1,6 +1,8 @@
 # Changelogs
 
-Document revision: rev.9 | Edition: 0.1.0 (planning) | Last edited: 2026-12-26T18:05:27+00:00
+Document revision: rev.10 | Edition: 0.1.0 (planning) | Last edited: 2026-12-27T05:14:06+00:00
+
+2026-12-26 — Plain words for people (schema version 4): every connection has a name for the app and the place and says what is sent, when, and how long it is kept. Nobody can agree without that, and changing it withdraws consent. The history says what happened and whether the person or an administrator did it. The upgrade withdraws existing consent, because nobody was shown a description before. No release or deployment.
 
 2026-12-26 — GoreeCloud Identity sign-in for the operator and consent APIs, now part of the server and off by default. Each has its own address, service name, permissions and key. Operators are listed by name, use their own database login, and need a recent sign-in to change anything. Uses Identity's shared Go module. Tested with a disposable copy of Identity's engine, its own sign-in page and synthetic people; nothing is registered at a real one. No release or deployment.
 

@@ -143,7 +143,7 @@ INSERT INTO relay.consent_grant VALUES('ana','h','ana',true),('ben','h','ben',tr
     bare=sql("SELECT id FROM relay.subscription WHERE subscriber='bare';"); decide(bare,"true",1,error="RLY02"); assert decide(bare,"false")=="f|1|f"
     # The history says what happened and who spoke. The person asked before learns only that it ended.
     told=lambda who,n: sql(f"SELECT event FROM relay.consent_history('h','{who}',NULL,{n}) WHERE connection_id={i};",who).split()
-    assert told("ana",9)==["changed","changed","allowed","requested","removed","allowed","changed","allowed"] or told("ana",10)[:4]==["changed","changed","allowed","requested"],told("ana",20)
+    assert told("ana",100)=="changed changed allowed requested removed allowed changed allowed changed allowed withdrawn allowed resumed requested".split(),told("ana",100)
     assert told("ben",5)==["removed","requested"] and sql(f"SELECT count(*) FROM relay.consent_history('h','ben',NULL,100) WHERE connection_id={i} AND consent;","ben")=="0"
     sql(f"UPDATE relay.subscription SET consent=true WHERE id={i}; UPDATE relay.subscription SET consent=false WHERE id={i};"); assert told("ana",2)==["turned_off","turned_on"]
     sql(f"SELECT relay.operator_enable('h',{i},false);","op"); sql(f"SELECT relay.operator_enable('h',{i},true);","op"); assert told("ana",2)==["resumed","paused"]
@@ -178,7 +178,7 @@ INSERT INTO relay.consent_grant VALUES('ana','h','ana',true),('ben','h','ben',tr
     assert not any("door" in x for x in mine) and len(mine)==len(set(sql("SELECT id FROM relay.consent_history('h','ana',NULL,100);","ana").split()))
     page=sql("SELECT id FROM relay.operator_history('h',NULL,3);","op").split(); assert len(page)==3 and page==sorted(page,key=int,reverse=True)
     assert int(sql(f"SELECT max(id) FROM relay.operator_history('h',{page[-1]},100);","op"))<int(page[-1])
-    assert sql("SELECT DISTINCT changed_by FROM relay.operator_history('h',NULL,100) ORDER BY 1;","op").split()==["ana","ben","op"]
+    assert sql("SELECT DISTINCT changed_by FROM relay.operator_history('h',NULL,100) ORDER BY 1;","op").split()==["ana","ben","op","postgres"]
     # Withdrawing works while access to everything else is being removed.
     sql(f"SELECT relay.operator_enable('h',{other},false);","op"); assert decide(other,"false",user="ben",subject="ben").startswith("f|")
     sql("UPDATE relay.consent_grant SET enabled=false WHERE principal='ben';"); decide(other,"false",user="ben",subject="ben",error="42501")

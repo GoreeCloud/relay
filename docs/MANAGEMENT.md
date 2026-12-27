@@ -1,6 +1,6 @@
 # Relay subscription management and consent
 
-Document revision: rev.2 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-26T18:05:27+00:00
+Document revision: rev.3 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-27T05:14:06+00:00
 
 ## Scope
 
@@ -12,14 +12,17 @@ Operators arrange connections. Only the person concerned can agree to one. The t
 
 - A connection names the person whose consent it needs (`subject`, an opaque identifier).
 - New connections are switched off and without consent.
+- **Every connection is described in plain words:** the app, the place, what is sent, when, and how long the place keeps it. Nobody can agree to one without a description.
 - No operator function can turn consent on. A person sees and decides only about their own connections.
 - **Consent covers what the person saw.** Granting needs the revision they were shown. If the connection changed meanwhile, the answer is `changed` and they must look again.
-- **Changing the person, destination or event types withdraws consent,** whoever makes the change. Other settings do not.
+- **Changing the person, destination, event types or description withdraws consent,** whoever makes the change. Other settings do not.
 - **Withdrawing always works** and needs no revision. It stops waiting and leased deliveries, as described in [PERSISTENCE](PERSISTENCE.md).
 - Repeating a choice changes nothing.
 - Every change is recorded with the login and time. Decisions are kept for one year, and always the latest one of a connection that still exists, because it is the proof of its current consent.
 
-People see the destination's host name, not its full address, and not which login made a change.
+People see the description, how long Relay itself keeps a copy, and the destination's host name. They do not see its full address or which login made a change.
+
+Relay cannot check that a description is true. The operator writes it.
 
 ## Sign-in
 
@@ -56,11 +59,22 @@ While Identity is down, nobody can withdraw consent through the API. An administ
 | Method and path | Body | Result |
 | --- | --- | --- |
 | `GET /v1/subscriptions?after=&limit=` | | Page of connections |
-| `POST /v1/subscriptions` | `source`, `subscriber`, `subject`, `event_types`, `endpoint`, optional `max_in_flight` | 201 with `id` and `revision` |
-| `PUT /v1/subscriptions/{id}` | `revision`, `subject`, `event_types`, `endpoint`, `max_in_flight` | New `revision` and whether consent remains |
+| `POST /v1/subscriptions` | `source`, `subscriber`, `subject`, `event_types`, `endpoint`, `notice`, optional `max_in_flight` | 201 with `id` and `revision` |
+| `PUT /v1/subscriptions/{id}` | `revision`, `subject`, `event_types`, `endpoint`, `max_in_flight`, `notice` | New `revision` and whether consent remains |
 | `PUT /v1/subscriptions/{id}/enabled` | `enabled` | New `revision` |
 | `DELETE /v1/subscriptions/{id}` | | 204; history stays |
 | `GET /v1/subscription-history?before=&limit=` | | Changes, newest first |
+
+`notice` holds six texts, all required:
+
+| Field | Meaning | At most |
+| --- | --- | --- |
+| `app` | Who sends, such as Photos | 160 bytes |
+| `place` | Who receives, such as Living room frame | 160 bytes |
+| `place_kind` | `display`, `frame`, `light`, `chime`, `phone`, `computer` or `service` | |
+| `what` | What is sent | 500 bytes |
+| `when` | When it is sent | 300 bytes |
+| `kept` | How long the place keeps it | 500 bytes |
 
 ## Consent API
 
@@ -71,9 +85,22 @@ While Identity is down, nobody can withdraw consent through the API. An administ
 | `DELETE /v1/consents` | | Withdraws everything; returns how many |
 | `GET /v1/consent-history?before=&limit=` | | The person's own history, newest first |
 
+A connection also has `kept_hours`, the longest time Relay keeps a copy, and `last_event` with `last_at`, the latest entry of its history other than a pause.
+
+Each history entry has an `event`:
+
+| Event | Meaning |
+| --- | --- |
+| `requested` | New, or given to this person to decide |
+| `allowed`, `withdrawn` | The person decided |
+| `changed` | Something they agreed to changed, so it is off |
+| `paused`, `resumed` | An operator switched it; consent stays |
+| `turned_off`, `turned_on` | An administrator changed the consent in the database |
+| `removed` | Deleted, or given to someone else |
+
 Pages hold 1 to 100 entries, 50 by default. `next` continues the list and is null at the end. Bodies are one JSON object of at most 32 KiB, sent as `application/json`; unknown fields are refused.
 
-Errors are `{"status":"<code>"}`: 400 `invalid`, 401 `unauthorized` or `sign_in_again`, 403 `denied`, 404 `not_found`, 409 `changed`, `exists` or `limit_reached`, 503 `unavailable`. Another person's connection answers 404, as if it did not exist. `WWW-Authenticate` says what is missing: a valid token, a permission or a recent sign-in.
+Errors are `{"status":"<code>"}`: 400 `invalid`, 401 `unauthorized` or `sign_in_again`, 403 `denied`, 404 `not_found`, 409 `changed`, `exists`, `limit_reached` or `not_described`, 503 `unavailable`. Another person's connection answers 404, as if it did not exist. `WWW-Authenticate` says what is missing: a valid token, a permission or a recent sign-in.
 
 ## Threat model
 
@@ -89,14 +116,14 @@ Errors are `{"status":"<code>"}`: 400 `invalid`, 401 `unauthorized` or `sign_in_
 | Guessing connection numbers | Same 404 for unknown and other people's | None known |
 | Tampering with history | Written by trigger; no role can read or change the table directly | Database administrators; TRUNCATE is not recorded |
 
-## Upgrade from schema version 2
+## Upgrade
 
 1. Stop Relay and take a backup.
-2. As an administrator, create the roles: `CREATE ROLE relay_operator NOLOGIN; CREATE ROLE relay_consent NOLOGIN;`
-3. As the schema owner, run `storage/postgres/002-consent-management.sql`.
+2. From version 2 only: as an administrator, create the roles: `CREATE ROLE relay_operator NOLOGIN; CREATE ROLE relay_consent NOLOGIN;`
+3. As the schema owner, run the files in `storage/postgres` that are missing, in order: `002-consent-management.sql` for version 3 and `003-connection-notices.sql` for version 4.
 4. Start the matching `relayd`, which refuses other versions.
-5. Name the person for each connection, then ask them to consent.
+5. Name the person and write the description for each connection, then ask them to consent.
 
-Version 2 did not record whose consent was given, so the upgrade withdraws all of it and closes waiting deliveries. New installations run `001-foundation.sql`, then this file.
+Both steps withdraw all consent and close waiting deliveries: version 2 did not record whose it was, and version 3 did not show people a description. New installations run all numbered files.
 
-To go back, stop Relay, run `002-consent-management.down.sql` and start the previous `relayd`. Consent given under version 3 stays switched on, but whose it was is lost. Tests check that the result is identical to version 2.
+To go back, stop Relay, run the matching `.down.sql` file and start the previous `relayd`. Consent stays switched on. Descriptions are lost when leaving version 4, and whose consent it was when leaving version 3. Tests check that each result is identical to the version before.

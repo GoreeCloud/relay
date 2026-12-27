@@ -1,6 +1,6 @@
 # Relay server
 
-Document revision: rev.4 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-26T18:05:27+00:00
+Document revision: rev.5 | Edition: 0.1.0 (development documentation) | Last edited: 2026-12-27T05:14:06+00:00
 
 `relayd` runs event ingress, outbound delivery and retention cleanup in one process. It is development software: tested in disposable containers, not deployed or released. It is a separate Go module in `server/`, so the library stays free of third-party dependencies.
 
@@ -84,7 +84,7 @@ The server bounds request size, time and number, and limits each publisher after
 
 ## Schema versions
 
-Files in `storage/postgres` are numbered. A new installation runs them in order. An existing one runs only those it lacks, with Relay stopped and after a backup; each checks the version it starts from. The current version is 3. Its upgrade and way back are in [MANAGEMENT](MANAGEMENT.md).
+Files in `storage/postgres` are numbered. A new installation runs them in order. An existing one runs only those it lacks, with Relay stopped and after a backup; each checks the version it starts from. The current version is 4. Its upgrade and way back are in [MANAGEMENT](MANAGEMENT.md).
 
 ## Backup and restore
 
