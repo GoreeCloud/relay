@@ -23,6 +23,8 @@ var (
 	ErrExists   = errors.New("already exists")
 	ErrLimit    = errors.New("limit reached")
 	ErrInvalid  = errors.New("invalid value")
+	// ErrUndescribed: nobody can agree to a connection without a description.
+	ErrUndescribed = errors.New("not described")
 )
 
 // Actor is who the request comes from, as established by the Authenticator and
@@ -53,6 +55,16 @@ func (r *Refusal) answer() (challenge string, code int, text string) {
 	return `Bearer error="insufficient_user_authentication", max_age=` + strconv.Itoa(int(r.MaxAge.Seconds())), http.StatusUnauthorized, "sign_in_again"
 }
 
+// Notice is what a person reads before they decide, in plain words.
+type Notice struct {
+	App       string `json:"app"`        // who sends, such as Photos
+	Place     string `json:"place"`      // who receives, such as Living room frame
+	PlaceKind string `json:"place_kind"` // display, frame, light, chime, phone, computer or service
+	What      string `json:"what"`
+	When      string `json:"when"`
+	Kept      string `json:"kept"` // how long the place keeps it
+}
+
 // Subscription is the operator's view.
 type Subscription struct {
 	ID          int64    `json:"id"`
@@ -65,6 +77,7 @@ type Subscription struct {
 	Enabled     bool     `json:"enabled"`
 	Consent     bool     `json:"consent"`
 	Revision    int64    `json:"revision"`
+	Notice      Notice   `json:"notice"`
 }
 
 // Change is one entry of the operator's history.
@@ -82,6 +95,8 @@ type Change struct {
 	Consent        bool      `json:"consent"`
 	Revision       int64     `json:"revision"`
 	By             string    `json:"by"`
+	Event          string    `json:"event"`
+	Notice         Notice    `json:"notice"`
 }
 
 // Connection is what one person can decide about. Destination is a host name.
@@ -94,11 +109,21 @@ type Connection struct {
 	Enabled     bool     `json:"enabled"`
 	Consent     bool     `json:"consent"`
 	Revision    int64    `json:"revision"`
+	Notice      Notice   `json:"notice"`
+	KeptHours   int      `json:"kept_hours"` // how long Relay itself keeps a copy, at most
+	// The latest event other than a pause, and when it was.
+	LastEvent string    `json:"last_event"`
+	LastAt    time.Time `json:"last_at"`
 }
 
-// PersonalChange is one entry of a person's own history.
+// PersonalChange is one entry of a person's own history. Event is requested,
+// allowed or withdrawn (by the person), changed, paused, resumed, turned_on or
+// turned_off (by an administrator), or removed.
 type PersonalChange struct {
 	ID          int64     `json:"id"`
+	Connection  int64     `json:"connection_id"`
+	Event       string    `json:"event"`
+	Notice      Notice    `json:"notice"`
 	At          time.Time `json:"at"`
 	Action      string    `json:"action"`
 	Source      string    `json:"source"`
@@ -207,7 +232,8 @@ func failure(err error) (int, any) {
 		code int
 		text string
 	}{{ErrDenied, 403, "denied"}, {ErrNotFound, 404, "not_found"}, {ErrChanged, 409, "changed"},
-		{ErrExists, 409, "exists"}, {ErrLimit, 409, "limit_reached"}, {ErrInvalid, 400, "invalid"}} {
+		{ErrExists, 409, "exists"}, {ErrLimit, 409, "limit_reached"}, {ErrInvalid, 400, "invalid"},
+		{ErrUndescribed, 409, "not_described"}} {
 		if errors.Is(err, f.err) {
 			return f.code, status{f.text}
 		}
@@ -280,6 +306,7 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 		EventTypes  []string `json:"event_types"`
 		Endpoint    string   `json:"endpoint"`
 		MaxInFlight int      `json:"max_in_flight"`
+		Notice      Notice   `json:"notice"`
 	}
 	a.handle("GET /v1/subscriptions", func(ctx context.Context, who Actor, r *http.Request) (int, any, error) {
 		after, limit, err := paging(r, "after")
@@ -299,7 +326,7 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 			return 0, nil, err
 		}
 		n, revision, err := store.Create(ctx, who, Subscription{Source: in.Source, Subscriber: in.Subscriber,
-			Subject: in.Subject, EventTypes: in.EventTypes, Endpoint: in.Endpoint, MaxInFlight: in.MaxInFlight})
+			Subject: in.Subject, EventTypes: in.EventTypes, Endpoint: in.Endpoint, MaxInFlight: in.MaxInFlight, Notice: in.Notice})
 		return 201, map[string]int64{"id": n, "revision": revision}, err
 	})
 	a.handle("PUT /v1/subscriptions/{id}", func(ctx context.Context, who Actor, r *http.Request) (int, any, error) {
@@ -315,7 +342,7 @@ func NewOperator(auth Authenticator, store OperatorStore) (http.Handler, error) 
 			return 0, nil, err
 		}
 		revision, consent, err := store.Update(ctx, who, Subscription{ID: n, Revision: in.Revision,
-			Subject: in.Subject, EventTypes: in.EventTypes, Endpoint: in.Endpoint, MaxInFlight: in.MaxInFlight})
+			Subject: in.Subject, EventTypes: in.EventTypes, Endpoint: in.Endpoint, MaxInFlight: in.MaxInFlight, Notice: in.Notice})
 		return 200, map[string]any{"revision": revision, "consent": consent}, err
 	})
 	a.handle("PUT /v1/subscriptions/{id}/enabled", func(ctx context.Context, who Actor, r *http.Request) (int, any, error) {

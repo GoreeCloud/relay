@@ -274,7 +274,7 @@ INSERT INTO relay.consent_grant(principal,tenant,subject,enabled) VALUES ('peopl
 	const read, write = consentScope + ".read", consentScope + ".write"
 	console := e.signIn("relay-console", "boss", operatorScope+".read", operatorScope+".write")
 	made := call("operator creates", 201, operator, "POST", "/v1/subscriptions", console.Access,
-		`{"source":"`+source+`","subscriber":"lamp","subject":"`+ana+`","event_types":["*"],"endpoint":"https://lamp.example/hook"}`)
+		`{"source":"`+source+`","subscriber":"lamp","subject":"`+ana+`","event_types":["*"],"endpoint":"https://lamp.example/hook","notice":{"app":"Lamp app","place":"Hall lamp","place_kind":"light","what":"That someone is home","when":"When the door opens","kept":"The lamp keeps nothing."}}`)
 	if t.Failed() {
 		t.Fatal(out.String())
 	}

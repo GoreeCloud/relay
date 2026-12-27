@@ -100,7 +100,7 @@ func Start(t testing.TB) *DB {
 // Install loads the relay schema.
 func (d *DB) Install() {
 	d.t.Helper()
-	for _, step := range []string{"001-foundation.sql", "002-consent-management.sql"} {
+	for _, step := range []string{"001-foundation.sql", "002-consent-management.sql", "003-connection-notices.sql"} {
 		schema, err := os.ReadFile(filepath.Join(Root(), "storage", "postgres", step))
 		if err != nil {
 			d.t.Fatal(err)

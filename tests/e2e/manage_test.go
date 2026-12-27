@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GoreeCloud/relay/internal/pgtest"
 	"github.com/GoreeCloud/relay/manage"
@@ -83,7 +84,7 @@ INSERT INTO relay.operator_grant VALUES('op','a',true); INSERT INTO relay.consen
 			t.Fatal(err)
 		}
 	}
-	settings := `"subject":"ana","event_types":["light.on","light.off"],"endpoint":"https://%s.example/hook","max_in_flight":3`
+	settings := `"subject":"ana","event_types":["light.on","light.off"],"endpoint":"https://%s.example/hook","max_in_flight":3,"notice":{"app":"Lamp app","place":"Hall lamp","place_kind":"light","what":"That someone is home","when":"When the door opens","kept":"The lamp keeps nothing."}`
 	created := do(operator, "op", "POST", "/v1/subscriptions", `{"source":"`+source+`","subscriber":"lamp",`+fmt.Sprintf(settings, "one")+`}`, 201)
 	path := fmt.Sprintf("/%v", created["id"])
 	do(operator, "op", "POST", "/v1/subscriptions", `{"source":"`+source+`","subscriber":"lamp",`+fmt.Sprintf(settings, "one")+`}`, 409)
@@ -102,6 +103,9 @@ INSERT INTO relay.operator_grant VALUES('op','a',true); INSERT INTO relay.consen
 		t.Error("another person sees it")
 	}
 	do(consent, "ben", "PUT", "/v1/consents"+path, `{"consent":true,"revision":2}`, 404)
+	if n := c["notice"].(map[string]any); n["place"] != "Hall lamp" || n["kept"] == "" || c["kept_hours"] != 25.0 || c["last_event"] != "requested" {
+		t.Error(c)
+	}
 	do(consent, "ana", "PUT", "/v1/consents"+path, `{"consent":true,"revision":1}`, 409)
 	do(consent, "ana", "PUT", "/v1/consents"+path, `{"consent":true,"revision":2}`, 200)
 	publish("after")
@@ -123,6 +127,22 @@ INSERT INTO relay.operator_grant VALUES('op','a',true); INSERT INTO relay.consen
 	if deliveries() != "1" { // only the one from before the change, which no longer can be claimed
 		t.Error("delivered after withdrawal")
 	}
+
+	// The activity says what happened, in order.
+	events := []string{}
+	for _, e := range do(consent, "ana", "GET", "/v1/consent-history", "", 200)["items"].([]any) {
+		events = append(events, e.(map[string]any)["event"].(string))
+	}
+	if got := strings.Join(events, " "); got != "withdrawn allowed changed allowed resumed requested" {
+		t.Error(got)
+	}
+	c = first(do(consent, "ana", "GET", "/v1/consents", "", 200))
+	if at, err := time.Parse(time.RFC3339, c["last_at"].(string)); c["last_event"] != "withdrawn" || err != nil || time.Since(at) > time.Minute {
+		t.Error(c)
+	}
+
+	// New words need a new agreement, and none at all cannot be saved.
+	do(operator, "op", "PUT", "/v1/subscriptions"+path, `{"revision":6,"subject":"ana","event_types":["light.on"],"endpoint":"https://two.example/hook","max_in_flight":3}`, 400)
 
 	// Both histories page from the newest, each in its own detail.
 	h := do(operator, "op", "GET", "/v1/subscription-history?limit=2", "", 200)

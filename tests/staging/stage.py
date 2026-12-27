@@ -85,7 +85,7 @@ class Stage:
         self.compose("up", "-d", "--wait", "--pull", "never", "database")
         if self.sql("SELECT count(*) FROM pg_namespace WHERE nspname='relay';") == "0":
             self.sql((self.private / "logins.sql").read_text())
-            for step in ("001-foundation", "002-consent-management"):
+            for step in ("001-foundation", "002-consent-management", "003-connection-notices"):
                 self.sql("SET ROLE relay_owner;\n" + (ROOT / f"storage/postgres/{step}.sql").read_text())
             for n in PUBLISHERS:
                 self.sql(f"""INSERT INTO relay.source_policy VALUES ('staging','{source(n)}',3600,100000);
@@ -96,14 +96,16 @@ VALUES ('staging','{source(n)}','receiver','staging-person','{{staging.synthetic
         self.compose("up", "-d", "--wait", "--pull", "never")
 
     def upgrade(self, image):
-        """Take a version 2 trial to version 3, as docs/MANAGEMENT.md describes. Keeps the data."""
+        """Bring an older trial to the current schema version, as docs/MANAGEMENT.md describes. Keeps the data."""
         self.compose("stop", "relay")
         backup = self.compose("exec", "-T", "database", "sh", "-c", 'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -U postgres -d relay -n relay')
         self.write(self.private / f"before-upgrade-{int(time.time())}.sql", backup)
         for role in ("relay_operator", "relay_consent"):
             if self.sql(f"SELECT count(*) FROM pg_roles WHERE rolname='{role}';") == "0":
                 self.sql(f"CREATE ROLE {role} NOLOGIN;")
-        self.sql("SET ROLE relay_owner;\n" + (ROOT / "storage/postgres/002-consent-management.sql").read_text())
+        for version, step in ((3, "002-consent-management"), (4, "003-connection-notices")):
+            if int(self.sql("SELECT relay.schema_version();")) < version:
+                self.sql("SET ROLE relay_owner;\n" + (ROOT / f"storage/postgres/{step}.sql").read_text())
         (self.dir / ".env").write_text(f"RELAY_IMAGE={image}\nRELAY_USER={os.getuid()}:{os.getgid()}\n")
         self.compose("up", "-d", "--wait", "--pull", "never")
         self.sql("UPDATE relay.subscription SET subject='staging-person'; UPDATE relay.subscription SET consent=true;")

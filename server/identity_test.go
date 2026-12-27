@@ -442,7 +442,7 @@ INSERT INTO relay.consent_grant(principal,tenant,subject,enabled) VALUES ('peopl
 		}
 	}
 
-	c, made := call(operator, "POST", "/v1/subscriptions", boss("write"), `{"source":"`+source+`","subscriber":"lamp","subject":"ana-id","event_types":["*"],"endpoint":"https://lamp.example/hook"}`)
+	c, made := call(operator, "POST", "/v1/subscriptions", boss("write"), `{"source":"`+source+`","subscriber":"lamp","subject":"ana-id","event_types":["*"],"endpoint":"https://lamp.example/hook","notice":{"app":"Lamp app","place":"Hall lamp","place_kind":"light","what":"That someone is home","when":"When the door opens","kept":"The lamp keeps nothing."}}`)
 	if c != 201 {
 		t.Fatal(c, made)
 	}

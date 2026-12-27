@@ -241,7 +241,7 @@ VALUES ('a','` + source + `','main','person','{*}','` + receiver.URL + `/hook',t
 	if err := run(t.Context(), putJSON(t, dir, base), nil, discard, func(...string) {}); err == nil || !strings.Contains(err.Error(), "schema version") {
 		t.Error("accepted another schema version", err)
 	}
-	db.Admin("CREATE OR REPLACE FUNCTION relay.schema_version() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 3';")
+	db.Admin("CREATE OR REPLACE FUNCTION relay.schema_version() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 4';")
 
 	path := putJSON(t, dir, base)
 	var out buffer
