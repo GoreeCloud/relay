@@ -13,7 +13,7 @@ python3 tests/staging/stage.py DIRECTORY status
 python3 tests/staging/stage.py DIRECTORY down
 ```
 
-`upgrade --image IMAGE` takes a version 2 trial to version 3 and keeps its data.
+`upgrade --image IMAGE` brings an older trial to the current schema version and keeps its data.
 
 `init` creates the directory and generates every key and password in it. `down` removes the project's containers, network, volumes and that directory. The image is yours to remove.
 

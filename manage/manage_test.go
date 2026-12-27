@@ -93,7 +93,7 @@ func setup(t *testing.T) (operator, consent http.Handler, f *fake) {
 	return operator, consent, f
 }
 
-const create = `{"source":"urn:x","subscriber":"lamp","subject":"ana","event_types":["*"],"endpoint":"https://x.example"}`
+const create = `{"source":"urn:x","subscriber":"lamp","subject":"ana","event_types":["*"],"endpoint":"https://x.example","notice":{"app":"Lamp app","place":"Hall lamp","place_kind":"light","what":"That someone is home","when":"When the door opens","kept":"The lamp keeps nothing."}}`
 
 var routes = []struct {
 	consent                    bool
@@ -151,7 +151,7 @@ func TestEveryRouteAuthenticatesFirst(t *testing.T) {
 func TestIdentityComesOnlyFromTheAuthenticator(t *testing.T) {
 	operator, consent, f := setup(t)
 	call(operator, "POST", "/v1/subscriptions?tenant=other", "ana", create)
-	if f.who.Tenant != "home" || f.sub.MaxInFlight != 4 || f.sub.Subject != "ana" || f.sub.Consent || f.sub.Enabled {
+	if f.who.Tenant != "home" || f.sub.MaxInFlight != 4 || f.sub.Subject != "ana" || f.sub.Notice.Place != "Hall lamp" || f.sub.Consent || f.sub.Enabled {
 		t.Error(f.who, f.sub)
 	}
 	call(consent, "PUT", "/v1/consents/4?subject=ben", "ana", `{"consent":true,"revision":4}`)
@@ -210,7 +210,7 @@ func TestInvalidRequestsDoNotReachTheStore(t *testing.T) {
 
 func TestStoreErrorsAndPaging(t *testing.T) {
 	operator, consent, f := setup(t)
-	for err, code := range map[error]int{ErrDenied: 403, ErrNotFound: 404, ErrChanged: 409, ErrExists: 409, ErrLimit: 409, ErrInvalid: 400,
+	for err, code := range map[error]int{ErrDenied: 403, ErrNotFound: 404, ErrChanged: 409, ErrExists: 409, ErrLimit: 409, ErrInvalid: 400, ErrUndescribed: 409,
 		errors.New("host=db password"): 503} {
 		f.err = err
 		if w := call(consent, "PUT", "/v1/consents/4", "ana", `{"consent":false}`); w.Code != code || strings.Contains(w.Body.String(), "password") {

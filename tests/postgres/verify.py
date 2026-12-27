@@ -77,7 +77,25 @@ def migration():
     after=structure()
     assert before==after,[l for l in set(before)^set(after)][:6]
     step("002-consent-management")
+    # Version 4 asks again, because nobody was shown a description before.
+    before=structure()
+    sql("UPDATE relay.subscription SET subject='person'; UPDATE relay.subscription SET consent=true WHERE subscriber='agreed';")
+    step("003-connection-notices")
+    assert sql("SELECT string_agg(consent||' '||notice::text,',') FROM relay.subscription;")=="false {},false {}" and sql("SELECT relay.schema_version();")=="4"
+    sql("UPDATE relay.subscription SET notice='"+NOTICE+"'; UPDATE relay.subscription SET consent=true WHERE subscriber='agreed';")
+    step("003-connection-notices.down")
+    assert sql("SELECT string_agg(consent::text,',' ORDER BY id) FROM relay.subscription;")=="true,false"
+    after=structure(); assert before==after,[l for l in set(before)^set(after)][:6]
+    step("003-connection-notices")
     sql("DELETE FROM relay.subscription; DELETE FROM relay.subscription_history; DELETE FROM relay.source_policy;")
+NOTICE=json.dumps({"app":"Lamp app","place":"Hall lamp","place_kind":"light","what":"That someone is home","when":"When the door opens","kept":"Nothing"})
+def notices():
+    """A description is complete or absent, bounded, and part of what is agreed to."""
+    good=json.loads(NOTICE); check=lambda n: sql("SELECT relay.notice_ok('"+json.dumps(n).replace("'","''")+"');")
+    assert check(good)=="t" and check({})=="t" and sql("SELECT relay.notice_ok(NULL);")=="f"
+    bad=[[],"x",1,None,{**good,"more":"x"},{**good,"place_kind":"house"},{**good,"what":"x"*501},{**good,"app":"x"*161},{**good,"app":""},{**good,"when":" soon"},{**good,"kept":"a\nb"},{**good,"what":["x"]},{**good,"what":None}]
+    bad+=[{k:v for k,v in good.items() if k!=gone} for gone in good]+[{**{k:v for k,v in good.items() if k!="app"},"other":"x"}]
+    for n in bad: assert check(n)=="f",n
 def management():
     """Operators arrange connections; only the person concerned consents."""
     src="urn:example:manage"
@@ -87,12 +105,12 @@ INSERT INTO relay.source_policy VALUES('h','{src}',300,50),('i','{src}',300,50);
 INSERT INTO relay.publisher_grant VALUES('pub_b','{src}','h',true); INSERT INTO relay.worker_grant VALUES('worker_b','h',true);
 INSERT INTO relay.operator_grant VALUES('op','h',true),('op_other','i',true);
 INSERT INTO relay.consent_grant VALUES('ana','h','ana',true),('ben','h','ben',true),('portal','i','*',true);""")
-    def create(name,subject="ana",types="{*}",endpoint="https://home.example/hook",tenant="h",user="op",error=None,flight=4,source=src):
-        return sql(f"SELECT id,revision FROM relay.operator_create('{tenant}','{source}','{name}','{subject}','{types}','{endpoint}',{flight});",user,error)
+    def create(name,subject="ana",types="{*}",endpoint="https://home.example/hook",tenant="h",user="op",error=None,flight=4,source=src,notice=NOTICE):
+        return sql(f"SELECT id,revision FROM relay.operator_create('{tenant}','{source}','{name}','{subject}','{types}','{endpoint}',{flight},'{notice}');",user,error)
     def decide(i,yes,rev="NULL",user="ana",subject="ana",tenant="h",error=None):
         return sql(f"SELECT consent,revision,changed FROM relay.consent_decide('{tenant}','{subject}',{i},{yes},{rev});",user,error)
-    def update(i,rev,subject="ana",types="{*}",endpoint="https://home.example/hook",flight=4,error=None,user="op"):
-        return sql(f"SELECT revision,consent FROM relay.operator_update('h',{i},{rev},'{subject}','{types}','{endpoint}',{flight});",user,error)
+    def update(i,rev,subject="ana",types="{*}",endpoint="https://home.example/hook",flight=4,error=None,user="op",notice=NOTICE):
+        return sql(f"SELECT revision,consent FROM relay.operator_update('h',{i},{rev},'{subject}','{types}','{endpoint}',{flight},'{notice}');",user,error)
     i,r=create("lamp").split("|"); assert r=="1"
     other,_=create("door","ben").split("|")
     row=lambda user="op": sql("SELECT subscriber,enabled,consent,revision FROM relay.operator_list('h',NULL,100) ORDER BY id;",user).split()
@@ -117,10 +135,24 @@ INSERT INTO relay.consent_grant VALUES('ana','h','ana',true),('ben','h','ben',tr
     decide(i,"false",error="P0002")
     assert update(i,10,types="{example.created}",endpoint="https://elsewhere.example/hook")=="11|f"
     update(i,3,error="RLY01"); update(999999,1,error="P0002")
+    # So does a new description. Without one nothing can be saved or agreed to.
+    other_words=NOTICE.replace("someone is home","the time"); keep=dict(types="{example.created}",endpoint="https://elsewhere.example/hook")
+    for n in ("{}",'{"app":"x"}'): update(i,11,error="22023" if n=="{}" else "23514",notice=n,**keep); create("undescribed",error="22023" if n=="{}" else "23514",notice=n)
+    assert decide(i,"true",11)=="t|12|t" and update(i,12,notice=other_words,**keep)=="13|f" and update(i,13,**keep)=="14|f"
+    sql(f"INSERT INTO relay.subscription(tenant,source,subscriber,subject,event_types,endpoint) VALUES('h','{src}','bare','ana','{{*}}','https://bare.example');")
+    bare=sql("SELECT id FROM relay.subscription WHERE subscriber='bare';"); decide(bare,"true",1,error="RLY02"); assert decide(bare,"false")=="f|1|f"
+    # The history says what happened and who spoke. The person asked before learns only that it ended.
+    told=lambda who,n: sql(f"SELECT event FROM relay.consent_history('h','{who}',NULL,{n}) WHERE connection_id={i};",who).split()
+    assert told("ana",100)=="changed changed allowed requested removed allowed changed allowed changed allowed withdrawn allowed resumed requested".split(),told("ana",100)
+    assert told("ben",5)==["removed","requested"] and sql(f"SELECT count(*) FROM relay.consent_history('h','ben',NULL,100) WHERE connection_id={i} AND consent;","ben")=="0"
+    sql(f"UPDATE relay.subscription SET consent=true WHERE id={i}; UPDATE relay.subscription SET consent=false WHERE id={i};"); assert told("ana",2)==["turned_off","turned_on"]
+    sql(f"SELECT relay.operator_enable('h',{i},false);","op"); sql(f"SELECT relay.operator_enable('h',{i},true);","op"); assert told("ana",2)==["resumed","paused"]
+    assert sql(f"SELECT last_event,kept_hours,notice->>'place' FROM relay.consent_list('h','ana',NULL,100) WHERE id={i};","ana")=="turned_off|25|Hall lamp"
+    sql(f"DELETE FROM relay.subscription WHERE id={bare};"); now=sql(f"SELECT revision FROM relay.subscription WHERE id={i};")
     # Scope: another person, another tenant, a subject of someone else's, wildcards.
-    decide(i,"true",11,user="ben",subject="ben",error="P0002"); decide(i,"true",11,user="ben",error="42501"); decide(i,"true",11,subject="ben",error="42501")
-    for subject in ("*","unassigned",""," ana"): decide(i,"true",11,subject=subject,error="42501")
-    decide(i,"true",11,tenant="i",error="42501"); decide(i,"true",11,user="portal",error="42501")
+    decide(i,"true",now,user="ben",subject="ben",error="P0002"); decide(i,"true",now,user="ben",error="42501"); decide(i,"true",now,subject="ben",error="42501")
+    for subject in ("*","unassigned",""," ana"): decide(i,"true",now,subject=subject,error="42501")
+    decide(i,"true",now,tenant="i",error="42501"); decide(i,"true",now,user="portal",error="42501")
     sql("SELECT * FROM relay.consent_list('h',NULL,NULL,10);","ana","42501")
     sql(f"SELECT relay.operator_enable('h',{i},true);","op_other","42501"); sql(f"SELECT relay.operator_enable('i',{i},true);","op_other","P0002")
     create("x",tenant="i",error="42501"); create("x","*",error="23514"); create("lamp",error="23505"); create("x",source="urn:none",error="23503")
@@ -137,7 +169,7 @@ INSERT INTO relay.consent_grant VALUES('ana','h','ana',true),('ben','h','ben',tr
             sql("SELECT * FROM relay."+table+";",user,"42501"); sql("DELETE FROM relay."+table+";",user,"42501")
     for bad in ("0","101","NULL"): sql(f"SELECT * FROM relay.operator_list('h',NULL,{bad});","op","22023"); sql(f"SELECT * FROM relay.consent_history('h','ana',NULL,{bad});","ana","22023")
     # Withdraw everything at once, only for oneself.
-    k,_=create("radio").split("|"); decide(k,"true",1); decide(i,"true",11); decide(other,"true",1,"ben","ben")
+    k,_=create("radio").split("|"); decide(k,"true",1); decide(i,"true",now); decide(other,"true",1,"ben","ben")
     assert sql("SELECT relay.consent_withdraw_all('h','ana');","ana")=="2" and sql("SELECT relay.consent_withdraw_all('h','ana');","ana")=="0"
     assert [x.split("|")[2] for x in row()]==["f","t","f"]
     # Each decision is on record with who was asked; people see only their own.
@@ -146,7 +178,7 @@ INSERT INTO relay.consent_grant VALUES('ana','h','ana',true),('ben','h','ben',tr
     assert not any("door" in x for x in mine) and len(mine)==len(set(sql("SELECT id FROM relay.consent_history('h','ana',NULL,100);","ana").split()))
     page=sql("SELECT id FROM relay.operator_history('h',NULL,3);","op").split(); assert len(page)==3 and page==sorted(page,key=int,reverse=True)
     assert int(sql(f"SELECT max(id) FROM relay.operator_history('h',{page[-1]},100);","op"))<int(page[-1])
-    assert sql("SELECT DISTINCT changed_by FROM relay.operator_history('h',NULL,100) ORDER BY 1;","op").split()==["ana","ben","op"]
+    assert sql("SELECT DISTINCT changed_by FROM relay.operator_history('h',NULL,100) ORDER BY 1;","op").split()==["ana","ben","op","postgres"]
     # Withdrawing works while access to everything else is being removed.
     sql(f"SELECT relay.operator_enable('h',{other},false);","op"); assert decide(other,"false",user="ben",subject="ben").startswith("f|")
     sql("UPDATE relay.consent_grant SET enabled=false WHERE principal='ben';"); decide(other,"false",user="ben",subject="ben",error="42501")
@@ -300,7 +332,7 @@ GRANT relay_worker TO worker_a,worker_a2,worker_b;
 GRANT CREATE ON DATABASE postgres TO relay_owner;""")
         step("001-foundation")
         migration()
-        print("PASS upgrade to version 3, rollback to an identical version 2, and upgrade again",flush=True)
+        print("PASS upgrades to versions 3 and 4, each with a way back to an identical structure",flush=True)
         sql("""INSERT INTO relay.source_policy VALUES ('a','urn:example:source',300,20),('b','urn:example:source',300,20),
  ('a','urn:example:quota',60,1),('a','urn:example:race',60,3),('f','urn:example:fan',300,50);
 INSERT INTO relay.publisher_grant VALUES ('pub_a','urn:example:source','a',true),('pub_b','urn:example:source','b',true),
@@ -375,8 +407,8 @@ INSERT INTO relay.worker_grant VALUES ('worker_a','a',true),('worker_a2','a',tru
         print("PASS concurrent duplicate, quota race, stale snapshot refusal and transaction rollback",flush=True)
         fanout()
         print("PASS fan-out, consent, withdrawal ordering, in-flight limit, decision record and recreated logins",flush=True)
-        management()
-        print("PASS operator and consent separation, revisions, scope, history and its retention",flush=True)
+        notices(); management()
+        print("PASS operator and consent separation, descriptions, revisions, scope, history and its retention",flush=True)
         a=claim(seconds=1); assert a.endswith("|one")
         b=claim("worker_b","b"); assert b.endswith("|one")
         finish(a,"worker_a2",error="42501")

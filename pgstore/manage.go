@@ -79,6 +79,8 @@ func decision(err error) error {
 			return manage.ErrNotFound
 		case "RLY01":
 			return manage.ErrChanged
+		case "RLY02":
+			return manage.ErrUndescribed
 		case "23505":
 			return manage.ErrExists
 		case "54000":
@@ -104,19 +106,32 @@ func (t types) Scan(v any) error {
 	return fmt.Errorf("unexpected %T", v)
 }
 
-func encode(list []string) string {
-	b, _ := json.Marshal(list)
+func encode(v any) string {
+	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// notice reads a description. An empty object leaves every field empty.
+type notice struct{ to *manage.Notice }
+
+func (n notice) Scan(v any) error {
+	switch v := v.(type) {
+	case string:
+		return json.Unmarshal([]byte(v), n.to)
+	case []byte:
+		return json.Unmarshal(v, n.to)
+	}
+	return fmt.Errorf("unexpected %T", v)
 }
 
 const fromJSON = "ARRAY(SELECT jsonb_array_elements_text($%d::jsonb))"
 
 // Subscriptions lists a page after the given ID.
 func (o *Operator) Subscriptions(ctx context.Context, a manage.Actor, after int64, limit int) (out []manage.Subscription, err error) {
-	err = o.query(ctx, "list", `SELECT id, source, subscriber, subject, to_json(event_types)::text, endpoint, max_in_flight, enabled, consent, revision
+	err = o.query(ctx, "list", `SELECT id, source, subscriber, subject, to_json(event_types)::text, endpoint, max_in_flight, enabled, consent, revision, notice::text
  FROM relay.operator_list($1::text, $2::bigint, $3::integer)`, []any{a.Tenant, after, limit}, func(r *sql.Rows) error {
 		var s manage.Subscription
-		err := r.Scan(&s.ID, &s.Source, &s.Subscriber, &s.Subject, types{&s.EventTypes}, &s.Endpoint, &s.MaxInFlight, &s.Enabled, &s.Consent, &s.Revision)
+		err := r.Scan(&s.ID, &s.Source, &s.Subscriber, &s.Subject, types{&s.EventTypes}, &s.Endpoint, &s.MaxInFlight, &s.Enabled, &s.Consent, &s.Revision, notice{&s.Notice})
 		out = append(out, s)
 		return err
 	})
@@ -126,8 +141,8 @@ func (o *Operator) Subscriptions(ctx context.Context, a manage.Actor, after int6
 // Create adds a subscription, switched off and without consent.
 func (o *Operator) Create(ctx context.Context, a manage.Actor, s manage.Subscription) (id, revision int64, err error) {
 	err = o.query(ctx, "create", "SELECT id, revision FROM relay.operator_create($1::text, $2::text, $3::text, $4::text, "+
-		fmt.Sprintf(fromJSON, 5)+", $6::text, $7::integer)",
-		[]any{a.Tenant, s.Source, s.Subscriber, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight},
+		fmt.Sprintf(fromJSON, 5)+", $6::text, $7::integer, $8::text::jsonb)",
+		[]any{a.Tenant, s.Source, s.Subscriber, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight, encode(s.Notice)},
 		func(r *sql.Rows) error { return r.Scan(&id, &revision) })
 	return id, revision, err
 }
@@ -135,8 +150,8 @@ func (o *Operator) Create(ctx context.Context, a manage.Actor, s manage.Subscrip
 // Update replaces the settings of a subscription last seen at s.Revision.
 func (o *Operator) Update(ctx context.Context, a manage.Actor, s manage.Subscription) (revision int64, consent bool, err error) {
 	err = o.query(ctx, "update", "SELECT revision, consent FROM relay.operator_update($1::text, $2::bigint, $3::bigint, $4::text, "+
-		fmt.Sprintf(fromJSON, 5)+", $6::text, $7::integer)",
-		[]any{a.Tenant, s.ID, s.Revision, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight},
+		fmt.Sprintf(fromJSON, 5)+", $6::text, $7::integer, $8::text::jsonb)",
+		[]any{a.Tenant, s.ID, s.Revision, s.Subject, encode(s.EventTypes), s.Endpoint, s.MaxInFlight, encode(s.Notice)},
 		func(r *sql.Rows) error { return r.Scan(&revision, &consent) })
 	return revision, consent, err
 }
@@ -157,11 +172,11 @@ func (o *Operator) Remove(ctx context.Context, a manage.Actor, id int64) error {
 // History lists changes, newest first, before the given entry or from the newest.
 func (o *Operator) History(ctx context.Context, a manage.Actor, before int64, limit int) (out []manage.Change, err error) {
 	err = o.query(ctx, "history", `SELECT id, changed_at, subscription_id, action, source, subscriber, coalesce(subject, ''),
- to_json(event_types)::text, endpoint, enabled, consent, revision, changed_by
+ to_json(event_types)::text, endpoint, enabled, consent, revision, changed_by, event, notice::text
  FROM relay.operator_history($1::text, nullif($2::bigint, 0), $3::integer)`, []any{a.Tenant, before, limit}, func(r *sql.Rows) error {
 		var c manage.Change
 		err := r.Scan(&c.ID, &c.At, &c.SubscriptionID, &c.Action, &c.Source, &c.Subscriber, &c.Subject, types{&c.EventTypes},
-			&c.Endpoint, &c.Enabled, &c.Consent, &c.Revision, &c.By)
+			&c.Endpoint, &c.Enabled, &c.Consent, &c.Revision, &c.By, &c.Event, notice{&c.Notice})
 		out = append(out, c)
 		return err
 	})
@@ -170,10 +185,12 @@ func (o *Operator) History(ctx context.Context, a manage.Actor, before int64, li
 
 // Connections lists what one person can decide about.
 func (c *Consent) Connections(ctx context.Context, a manage.Actor, after int64, limit int) (out []manage.Connection, err error) {
-	err = c.query(ctx, "connections", `SELECT id, source, subscriber, to_json(event_types)::text, destination, enabled, consent, revision
+	err = c.query(ctx, "connections", `SELECT id, source, subscriber, to_json(event_types)::text, destination, enabled, consent, revision,
+ notice::text, kept_hours, coalesce(last_event, ''), coalesce(last_at, 'epoch')
  FROM relay.consent_list($1::text, $2::text, $3::bigint, $4::integer)`, []any{a.Tenant, a.Subject, after, limit}, func(r *sql.Rows) error {
 		var v manage.Connection
-		err := r.Scan(&v.ID, &v.Source, &v.Subscriber, types{&v.EventTypes}, &v.Destination, &v.Enabled, &v.Consent, &v.Revision)
+		err := r.Scan(&v.ID, &v.Source, &v.Subscriber, types{&v.EventTypes}, &v.Destination, &v.Enabled, &v.Consent, &v.Revision,
+			notice{&v.Notice}, &v.KeptHours, &v.LastEvent, &v.LastAt)
 		out = append(out, v)
 		return err
 	})
@@ -196,10 +213,12 @@ func (c *Consent) WithdrawAll(ctx context.Context, a manage.Actor) (n int, err e
 
 // Decisions lists one person's own history, newest first.
 func (c *Consent) Decisions(ctx context.Context, a manage.Actor, before int64, limit int) (out []manage.PersonalChange, err error) {
-	err = c.query(ctx, "decisions", `SELECT id, changed_at, action, source, subscriber, to_json(event_types)::text, destination, enabled, consent
+	err = c.query(ctx, "decisions", `SELECT id, changed_at, action, source, subscriber, to_json(event_types)::text, destination, enabled, consent,
+ connection_id, event, notice::text
  FROM relay.consent_history($1::text, $2::text, nullif($3::bigint, 0), $4::integer)`, []any{a.Tenant, a.Subject, before, limit}, func(r *sql.Rows) error {
 		var v manage.PersonalChange
-		err := r.Scan(&v.ID, &v.At, &v.Action, &v.Source, &v.Subscriber, types{&v.EventTypes}, &v.Destination, &v.Enabled, &v.Consent)
+		err := r.Scan(&v.ID, &v.At, &v.Action, &v.Source, &v.Subscriber, types{&v.EventTypes}, &v.Destination, &v.Enabled, &v.Consent,
+			&v.Connection, &v.Event, notice{&v.Notice})
 		out = append(out, v)
 		return err
 	})
